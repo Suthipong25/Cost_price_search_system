@@ -1,5 +1,31 @@
+/**
+ * ==============================================================================
+ * EXCEL & CLIPBOARD UTILITIES
+ * จัดการการอ่านไฟล์สเปรดชีต Excel การสร้างไฟล์ .xlsx และการจัดรูปแบบข้อมูลลง Clipboard
+ * ==============================================================================
+ */
+
 import * as XLSX from 'xlsx';
 
+/**
+ * 1. ฟังก์ชันแปลงข้อมูลจากไฟล์ Excel (Workbook Parser)
+ * Logic ทางธุรกิจ & โครงสร้างสเปรดชีตต้นฉบับ:
+ * - อ่านไฟล์ Buffer ที่ผู้ใช้อัปโหลด
+ * - ค้นหา Sheet ที่มีชื่อ "ราคาต้นทุนรถ (by lo)" หรือ "ราคาต้นทุนรถ"
+ * - โครงสร้างตารางใน Excel ต้นฉบับ:
+ *   - แถวที่ 1 (Index 1): หัวคอลัมน์ โดยประเภทรถจะเริ่มที่ Column index 10 ถึง 27 (เช่น 4W, 6W, 10W...)
+ *   - แถวที่ 3 เป็นต้นไป (Index >= 2): ข้อมูลรายแถว:
+ *     - Col 1: FROM (ต้นทาง)
+ *     - Col 2: จุดรับสินค้า
+ *     - Col 3: จังหวัดปลายทาง
+ *     - Col 4: อำเภอปลายทาง
+ *     - Col 5: รายละเอียดสถานที่ปลายทาง
+ *     - Col 6: จุดส่งสินค้า
+ *     - Col 7: บริษัทขนส่งที่เสนอราคา
+ *     - Col 10-27: ราคาต้นทุนแยกตามประเภทรถ
+ * - จัดกลุ่มเส้นทางด้วย Key: `FROM|||TO|||VEHICLE_TYPE`
+ * - คืนค่าอ็อบเจกต์ที่มี metadata, vehicleTypes, fromValues, และ routes
+ */
 export function parseWorkbook(buffer, fileName) {
   const wb = XLSX.read(buffer, { type: 'array' });
   const sheetName =
@@ -12,6 +38,7 @@ export function parseWorkbook(buffer, fileName) {
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
   const headerRow = rows[1] || [];
 
+  // อ่านหัวคอลัมน์ประเภทรถ (Column 10 - 27)
   const vehicleCols = [];
   for (let c = 10; c <= 27; c++) {
     const name = (headerRow[c] || '').toString().replace(/\s+/g, ' ').trim();
@@ -25,6 +52,7 @@ export function parseWorkbook(buffer, fileName) {
     if (!vehicleTypesOrdered.includes(type)) vehicleTypesOrdered.push(type);
   });
 
+  // วนลูปอ่านข้อมูลทีละแถว
   for (let i = 2; i < rows.length; i++) {
     const r = rows[i];
     if (!r) continue;
@@ -41,10 +69,12 @@ export function parseWorkbook(buffer, fileName) {
     const to = (toLocation || toCity || send || toProvince || '').replace(/\s+/g, ' ').trim();
     if (!to) continue;
 
+    // วนลูปอ่านราคาต้นทุนของแต่ละประเภทรถในแถวนั้น
     vehicleCols.forEach(({ index, type }) => {
       const cellVal = r[index];
       const cost = typeof cellVal === 'number' ? cellVal : parseFloat(cellVal);
       if (Number.isFinite(cost) && cost > 0) {
+        // จัดกลุ่มด้วย Composite Key เพื่อรองรับหลายบริษัทในเส้นทางเดียวกัน
         const key = from.toUpperCase() + '|||' + to.toUpperCase() + '|||' + type.toUpperCase();
         if (!routesMap.has(key)) {
           routesMap.set(key, {
@@ -67,6 +97,7 @@ export function parseWorkbook(buffer, fileName) {
           toLocation,
           send,
         });
+        // ตรวจสอบราคาต่ำสุดของเส้นทาง
         if (cost < route.minCost) {
           route.minCost = cost;
           route.minCompany = company;
@@ -92,6 +123,12 @@ export function parseWorkbook(buffer, fileName) {
   };
 }
 
+/**
+ * 2. ส่งออกข้อมูลทั้งหมดเป็นไฟล์สเปรดชีต Excel (.xlsx)
+ * - สร้าง Header พร้อมคอลัมน์คำนวณอัตรากำไรขาย (+10% ถึง +30%)
+ * - ปัดเศษจำนวนเต็มบาทด้วย Math.round(cost * (1 + p))
+ * - บันทึกและดาวน์โหลดไฟล์ลงเครื่องผู้ใช้ทันที
+ */
 export function exportRoutesToExcel(routes, percentages) {
   const rowsData = [
     [
@@ -141,6 +178,13 @@ export function exportRoutesToExcel(routes, percentages) {
   return exportName;
 }
 
+/**
+ * 3. จัดฟอร์แมตข้อมูลสำหรับคัดลอกลง Clipboard (Tab-Separated Values / TSV)
+ * ความสามารถ:
+ * - นำข้อมูลผลลัพธ์ที่กำลังกรองและแสดงอยู่ในหน้าจอ แปลงเป็นข้อความคั่นด้วยแท็บ (\t)
+ * - ผู้ใช้สามารถกดปุ่ม "คัดลอกตาราง" แล้วเปิด Microsoft Excel / Google Sheets
+ * - กดปุ่ม Ctrl + V เพื่อวางข้อมูลลงตารางได้ทันทีโดยเส้นตารางและคอลัมน์ไม่แตก
+ */
 export function formatTableForClipboard(displayRows, percentages) {
   const headers = [
     'FROM',

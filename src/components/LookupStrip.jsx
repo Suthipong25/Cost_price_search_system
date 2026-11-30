@@ -6,6 +6,81 @@ import {
   provinceThaiName,
 } from '../utils/formatters.js';
 
+/**
+ * คอมโพเนนต์ช่องค้นหาพร้อมรายการตัวเลือกอัตโนมัติ (Reusable Autocomplete Input)
+ */
+function AutocompleteField({
+  id,
+  name,
+  className,
+  label,
+  required,
+  disabled,
+  placeholder,
+  value,
+  maxLength = 100,
+  isOpen,
+  options = [],
+  filterFn = containsValue,
+  renderSecondary,
+  onOpen,
+  onChange,
+  onSelect,
+}) {
+  const filteredOptions = options.filter((v) => filterFn(v, value)).slice(0, 40);
+
+  return (
+    <label className={`field ${className}`}>
+      <span className="field-label">
+        {label} {required && <span className="field-required">*</span>}
+      </span>
+      <span className="select-shell">
+        <input
+          id={id}
+          name={name}
+          type="text"
+          placeholder={placeholder}
+          autoComplete="off"
+          disabled={disabled}
+          value={value}
+          maxLength={maxLength}
+          required={required}
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={() => !disabled && onOpen()}
+        />
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="field-icon">
+          <path d="m7 9.5 5 5 5-5" />
+        </svg>
+
+        {isOpen && !disabled && (
+          <ul className="autocomplete-list" role="listbox">
+            {filteredOptions.length > 0 ? (
+              filteredOptions.map((val) => {
+                const secondary = renderSecondary ? renderSecondary(val) : null;
+                return (
+                  <li
+                    key={val}
+                    className="autocomplete-option"
+                    onPointerDown={() => onSelect(val)}
+                  >
+                    <span className="autocomplete-primary">{val}</span>
+                    {secondary && <span className="autocomplete-secondary">{secondary}</span>}
+                  </li>
+                );
+              })
+            ) : (
+              <li className="autocomplete-empty">ไม่พบข้อมูลที่ตรงกับคำค้น</li>
+            )}
+          </ul>
+        )}
+      </span>
+    </label>
+  );
+}
+
+/**
+ * LookupStrip Component - แถบค้นหาและตัวกรองเส้นทางหลัก
+ */
 export default function LookupStrip({
   fromQuery,
   setFromQuery,
@@ -25,6 +100,8 @@ export default function LookupStrip({
   availableVehicles,
   onSearch,
 }) {
+  const hasActiveFilters = Boolean(toQuery || provinceQuery || selectedVehicle);
+
   const handleResetFilters = () => {
     setToQuery('');
     setProvinceQuery('');
@@ -32,12 +109,19 @@ export default function LookupStrip({
     setActiveDropdown(null);
   };
 
+  const handleFromChange = (val) => {
+    setFromQuery(val);
+    const exact = fromOptions.find((opt) => canonical(opt) === canonical(val));
+    onSelectFrom(exact || '');
+    setActiveDropdown('from');
+  };
+
   return (
     <section className="search-console" aria-label="แถบค้นหาและตัวกรองเส้นทาง">
       <div className="search-console-header">
         <span className="search-console-title">ตัวกรองเส้นทางขนส่ง (Search Filters)</span>
         <div className="search-console-actions">
-          {(toQuery || provinceQuery || selectedVehicle) && (
+          {hasActiveFilters && (
             <button
               type="button"
               className="reset-filters-btn"
@@ -65,169 +149,77 @@ export default function LookupStrip({
         }}
         noValidate
       >
-        {/* FROM Field */}
-        <label className="field field-from">
-          <span className="field-label">
-            ต้นทาง (FROM) <span className="field-required">*</span>
-          </span>
-          <span className="select-shell">
-            <input
-              id="from-input"
-              name="from"
-              type="text"
-              placeholder="พิมพ์หรือเลือกต้นทาง..."
-              autoComplete="off"
-              value={fromQuery}
-              onChange={(e) => {
-                setFromQuery(e.target.value);
-                const exact = fromOptions.find(
-                  (opt) => canonical(opt) === canonical(e.target.value)
-                );
-                if (exact) {
-                  onSelectFrom(exact);
-                } else {
-                  onSelectFrom('');
-                }
-                setActiveDropdown('from');
-              }}
-              onFocus={() => setActiveDropdown('from')}
-              maxLength={100}
-              required
-            />
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="field-icon">
-              <path d="m7 9.5 5 5 5-5" />
-            </svg>
+        {/* ต้นทาง (FROM) */}
+        <AutocompleteField
+          id="from-input"
+          name="from"
+          className="field-from"
+          label="ต้นทาง (FROM)"
+          required
+          placeholder="พิมพ์หรือเลือกต้นทาง..."
+          value={fromQuery}
+          isOpen={activeDropdown === 'from'}
+          options={fromOptions}
+          onOpen={() => setActiveDropdown('from')}
+          onChange={handleFromChange}
+          onSelect={(val) => onSelectFrom(val)}
+        />
 
-            {activeDropdown === 'from' && (
-              <ul className="autocomplete-list" role="listbox">
-                {fromOptions
-                  .filter((v) => containsValue(v, fromQuery))
-                  .slice(0, 40)
-                  .map((val) => (
-                    <li
-                      key={val}
-                      className="autocomplete-option"
-                      onPointerDown={() => onSelectFrom(val)}
-                    >
-                      <span className="autocomplete-primary">{val}</span>
-                    </li>
-                  ))}
-                {!fromOptions.some((v) => containsValue(v, fromQuery)) && (
-                  <li className="autocomplete-empty">ไม่พบข้อมูลที่ตรงกับคำค้น</li>
-                )}
-              </ul>
-            )}
-          </span>
-        </label>
-
-        {/* Route Direction Connector */}
+        {/* ลูกศรเชื่อมเส้นทาง */}
         <div className="route-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" focusable="false">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
           </svg>
         </div>
 
-        {/* TO Field */}
-        <label className="field field-to">
-          <span className="field-label">ปลายทาง / นิคมฯ (TO LOCATION)</span>
-          <span className="select-shell">
-            <input
-              id="to-input"
-              name="to"
-              type="text"
-              placeholder="อำเภอ นิคมฯ หรือสถานที่..."
-              autoComplete="off"
-              disabled={!selectedFrom}
-              value={toQuery}
-              onChange={(e) => {
-                setToQuery(e.target.value);
-                setActiveDropdown('to');
-              }}
-              onFocus={() => selectedFrom && setActiveDropdown('to')}
-              maxLength={150}
-            />
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="field-icon">
-              <path d="m7 9.5 5 5 5-5" />
-            </svg>
+        {/* ปลายทาง (TO) */}
+        <AutocompleteField
+          id="to-input"
+          name="to"
+          className="field-to"
+          label="ปลายทาง / นิคมฯ (TO LOCATION)"
+          disabled={!selectedFrom}
+          placeholder="อำเภอ นิคมฯ หรือสถานที่..."
+          value={toQuery}
+          maxLength={150}
+          isOpen={activeDropdown === 'to'}
+          options={toOptions}
+          onOpen={() => setActiveDropdown('to')}
+          onChange={(val) => {
+            setToQuery(val);
+            setActiveDropdown('to');
+          }}
+          onSelect={(val) => {
+            setToQuery(val);
+            setActiveDropdown(null);
+          }}
+        />
 
-            {activeDropdown === 'to' && (
-              <ul className="autocomplete-list" role="listbox">
-                {toOptions
-                  .filter((v) => containsValue(v, toQuery))
-                  .slice(0, 40)
-                  .map((val) => (
-                    <li
-                      key={val}
-                      className="autocomplete-option"
-                      onPointerDown={() => {
-                        setToQuery(val);
-                        setActiveDropdown(null);
-                      }}
-                    >
-                      <span className="autocomplete-primary">{val}</span>
-                    </li>
-                  ))}
-                {!toOptions.some((v) => containsValue(v, toQuery)) && (
-                  <li className="autocomplete-empty">ไม่พบข้อมูลที่ตรงกับคำค้น</li>
-                )}
-              </ul>
-            )}
-          </span>
-        </label>
+        {/* จังหวัดปลายทาง (PROVINCE) */}
+        <AutocompleteField
+          id="province-input"
+          name="province"
+          className="field-province"
+          label="จังหวัดปลายทาง (PROVINCE)"
+          disabled={!selectedFrom}
+          placeholder="ค้นหาตามจังหวัด..."
+          value={provinceQuery}
+          isOpen={activeDropdown === 'province'}
+          options={provinceOptions}
+          filterFn={matchesProvinceValue}
+          renderSecondary={provinceThaiName}
+          onOpen={() => setActiveDropdown('province')}
+          onChange={(val) => {
+            setProvinceQuery(val);
+            setActiveDropdown('province');
+          }}
+          onSelect={(val) => {
+            setProvinceQuery(val);
+            setActiveDropdown(null);
+          }}
+        />
 
-        {/* Province Field */}
-        <label className="field field-province">
-          <span className="field-label">จังหวัดปลายทาง (PROVINCE)</span>
-          <span className="select-shell">
-            <input
-              id="province-input"
-              name="province"
-              type="text"
-              placeholder="ค้นหาตามจังหวัด..."
-              autoComplete="off"
-              disabled={!selectedFrom}
-              value={provinceQuery}
-              onChange={(e) => {
-                setProvinceQuery(e.target.value);
-                setActiveDropdown('province');
-              }}
-              onFocus={() => selectedFrom && setActiveDropdown('province')}
-              maxLength={100}
-            />
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="field-icon">
-              <path d="m7 9.5 5 5 5-5" />
-            </svg>
-
-            {activeDropdown === 'province' && (
-              <ul className="autocomplete-list" role="listbox">
-                {provinceOptions
-                  .filter((v) => matchesProvinceValue(v, provinceQuery))
-                  .slice(0, 40)
-                  .map((val) => {
-                    const thName = provinceThaiName(val);
-                    return (
-                      <li
-                        key={val}
-                        className="autocomplete-option"
-                        onPointerDown={() => {
-                          setProvinceQuery(val);
-                          setActiveDropdown(null);
-                        }}
-                      >
-                        <span className="autocomplete-primary">{val}</span>
-                        {thName && <span className="autocomplete-secondary">{thName}</span>}
-                      </li>
-                    );
-                  })}
-                {!provinceOptions.some((v) => matchesProvinceValue(v, provinceQuery)) && (
-                  <li className="autocomplete-empty">ไม่พบข้อมูลที่ตรงกับคำค้น</li>
-                )}
-              </ul>
-            )}
-          </span>
-        </label>
-
-        {/* Vehicle Field */}
+        {/* ประเภทรถ (VEHICLE) */}
         <label className="field field-vehicle">
           <span className="field-label">ประเภทรถ (VEHICLE)</span>
           <span className="select-shell">
@@ -251,7 +243,7 @@ export default function LookupStrip({
           </span>
         </label>
 
-        {/* Search Button (Controlled Red) */}
+        {/* ปุ่มค้นหา */}
         <button
           id="search-button"
           className="search-button"

@@ -4,4 +4,8 @@ dist/
 *.local
 ~$*.xlsx
 
+# Environment variables
 .env
+.env.*
+!.env.example
+

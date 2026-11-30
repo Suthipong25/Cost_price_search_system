@@ -1,12 +1,18 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import initialVehicleCostData from './data.js';
-import { PERCENTAGES, STORAGE_KEYS } from './constants/index.js';
+import { PERCENTAGES, DEFAULT_EDIT_PASSCODE, STORAGE_KEYS } from './constants/index.js';
 import {
   canonical,
   formatMoney,
   uniqueSorted,
   refreshRouteMin,
 } from './utils/formatters.js';
+import {
+  loadInitialData,
+  savePriceOverride,
+  saveLocalAddedRoute,
+  saveImportedData,
+  addOfferToDataset,
+} from './utils/storage.js';
 import {
   parseWorkbook,
   exportRoutesToExcel,
@@ -27,97 +33,26 @@ import EditPriceModal from './components/EditPriceModal.jsx';
 import AddDataModal from './components/AddDataModal.jsx';
 import Toast from './components/Toast.jsx';
 
+/**
+ * App Component - คอมโพเนนต์หลักของระบบค้นหาราคาต้นทุนและตารางอัตรากำไรพาณิชย์
+ */
 export default function App() {
-  const [data, setData] = useState(() => {
-    // 1. Initial base data
-    let base = JSON.parse(JSON.stringify(initialVehicleCostData));
-    try {
-      const imported = JSON.parse(localStorage.getItem(STORAGE_KEYS.IMPORTED_DATA) || 'null');
-      if (imported && Array.isArray(imported.routes) && imported.routes.length) {
-        base = imported;
-      }
-    } catch { /* ignore */ }
+  // --- Data State ---
+  const [data, setData] = useState(loadInitialData);
+  const [isUsingPostgres, setIsUsingPostgres] = useState(false);
 
-    // Assign IDs and baseline costs
-    base.routes.forEach((route, rIndex) => {
-      route.offers.forEach((offer, oIndex) => {
-        offer.id = `orig-${rIndex}-${oIndex}`;
-        offer.originalCost = offer.cost;
-        offer.isEdited = false;
-      });
-    });
-
-    // 2. Merge added routes from localStorage
-    try {
-      const savedRoutes = JSON.parse(localStorage.getItem(STORAGE_KEYS.ADDED_ROUTES) || '[]');
-      if (Array.isArray(savedRoutes)) {
-        savedRoutes.forEach((route, rIdx) => {
-          if (!route || !route.from || !route.to || !route.vehicleType || !Array.isArray(route.offers)) return;
-          route.offers.forEach((offer, oIdx) => {
-            if (!offer.id) offer.id = `saved-${rIdx}-${oIdx}`;
-            if (offer.originalCost == null) offer.originalCost = offer.cost;
-            if (offer.isEdited == null) offer.isEdited = false;
-          });
-          const existing = base.routes.find(
-            (item) =>
-              canonical(item.from) === canonical(route.from) &&
-              canonical(item.to) === canonical(route.to) &&
-              canonical(item.vehicleType) === canonical(route.vehicleType)
-          );
-          if (existing) {
-            route.offers.forEach((o) => existing.offers.push(o));
-            refreshRouteMin(existing);
-          } else {
-            refreshRouteMin(route);
-            base.routes.push(route);
-          }
-          if (!base.vehicleTypes.some((v) => canonical(v) === canonical(route.vehicleType))) {
-            base.vehicleTypes.push(route.vehicleType);
-          }
-          if (!base.fromValues.some((v) => canonical(v) === canonical(route.from))) {
-            base.fromValues.push(route.from);
-          }
-        });
-      }
-    } catch { /* ignore */ }
-
-    // 3. Apply price overrides from localStorage
-    try {
-      const overrides = JSON.parse(localStorage.getItem(STORAGE_KEYS.PRICE_OVERRIDES) || '{}');
-      if (overrides && typeof overrides === 'object') {
-        base.routes.forEach((route) => {
-          let changed = false;
-          route.offers.forEach((offer) => {
-            if (offer.id && overrides[offer.id] && Number.isFinite(overrides[offer.id].cost)) {
-              offer.cost = overrides[offer.id].cost;
-              offer.isEdited = offer.originalCost != null && offer.cost !== offer.originalCost;
-              changed = true;
-            }
-          });
-          if (changed) refreshRouteMin(route);
-        });
-      }
-    } catch { /* ignore */ }
-
-    return base;
-  });
-
-  // Filter States
+  // --- Search & Filter States ---
   const [selectedFrom, setSelectedFrom] = useState('');
   const [fromQuery, setFromQuery] = useState('');
   const [toQuery, setToQuery] = useState('');
   const [provinceQuery, setProvinceQuery] = useState('');
   const [selectedVehicle, setSelectedVehicle] = useState('');
+  const [activeDropdown, setActiveDropdown] = useState(null);
 
-  // Dropdown open states
-  const [activeDropdown, setActiveDropdown] = useState(null); // 'from' | 'to' | 'province' | null
-
-  // Modals & Notifications
+  // --- Modal & Notification States ---
   const [editingRow, setEditingRow] = useState(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
-  const [isUsingPostgres, setIsUsingPostgres] = useState(false);
-
   const toastTimerRef = useRef(null);
 
   const showToast = (msg) => {
@@ -126,25 +61,28 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToastMessage(''), 3000);
   };
 
-  // Check and load data from PostgreSQL Backend API on mount
+  /**
+   * โหลดข้อมูลจาก PostgreSQL เมื่อเปิดเว็บ หากเปิดเซิร์ฟเวอร์ไว้
+   */
   useEffect(() => {
-    async function loadFromDatabase() {
+    async function initDatabase() {
       try {
         const dbData = await fetchCosts();
-        if (dbData && Array.isArray(dbData.routes) && dbData.routes.length > 0) {
+        if (dbData?.routes?.length) {
           setData(dbData);
           setIsUsingPostgres(true);
           showToast(`🟢 เชื่อมต่อ PostgreSQL สำเร็จ (${dbData.routes.length} เส้นทาง)`);
         }
       } catch {
-        // Backend not running, falls back to local data gracefully
         setIsUsingPostgres(false);
       }
     }
-    loadFromDatabase();
+    initDatabase();
   }, []);
 
-  // Close dropdowns on outside click
+  /**
+   * ปิด Dropdown อัตโนมัติเมื่อคลิกนอกพื้นที่
+   */
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (!e.target.closest('.select-shell')) {
@@ -155,59 +93,52 @@ export default function App() {
     return () => document.removeEventListener('pointerdown', handleOutsideClick);
   }, []);
 
-  // Map of vehicle order
-  const vehicleOrder = useMemo(() => {
-    return new Map(data.vehicleTypes.map((type, idx) => [type, idx]));
-  }, [data.vehicleTypes]);
+  // --- Computed Filter Lists ---
+  const vehicleOrder = useMemo(
+    () => new Map(data.vehicleTypes.map((type, idx) => [type, idx])),
+    [data.vehicleTypes]
+  );
 
-  // FROM options
   const fromOptions = useMemo(() => uniqueSorted(data.fromValues), [data.fromValues]);
 
-  // Routes matching current FROM
   const routesForFrom = useMemo(() => {
     if (!selectedFrom) return [];
     return data.routes.filter((r) => canonical(r.from) === canonical(selectedFrom));
   }, [data.routes, selectedFrom]);
 
-  // TO options for current FROM
   const toOptions = useMemo(() => {
     if (!selectedFrom) return [];
-    let rList = routesForFrom;
-    if (provinceQuery.trim()) {
-      rList = rList.filter((r) =>
-        r.offers.some((o) => (o.toProvince || '').toLowerCase().includes(provinceQuery.trim().toLowerCase()))
-      );
-    }
-    return uniqueSorted(rList.map((r) => r.to));
+    const p = provinceQuery.trim().toLowerCase();
+    const filtered = p
+      ? routesForFrom.filter((r) =>
+          r.offers.some((o) => (o.toProvince || '').toLowerCase().includes(p))
+        )
+      : routesForFrom;
+    return uniqueSorted(filtered.map((r) => r.to));
   }, [selectedFrom, routesForFrom, provinceQuery]);
 
-  // Province options for current FROM
   const provinceOptions = useMemo(() => {
     if (!selectedFrom) return [];
-    let rList = routesForFrom;
-    if (toQuery.trim()) {
-      rList = rList.filter((r) => r.to.toLowerCase().includes(toQuery.trim().toLowerCase()));
-    }
-    return uniqueSorted(rList.flatMap((r) => r.offers.map((o) => o.toProvince)));
+    const t = toQuery.trim().toLowerCase();
+    const filtered = t
+      ? routesForFrom.filter((r) => r.to.toLowerCase().includes(t))
+      : routesForFrom;
+    return uniqueSorted(filtered.flatMap((r) => r.offers.map((o) => o.toProvince)));
   }, [selectedFrom, routesForFrom, toQuery]);
 
-  // Filtered matching routes
   const matchedRoutes = useMemo(() => {
     if (!selectedFrom) return [];
-    const tQuery = toQuery.trim();
-    const pQuery = provinceQuery.trim();
+    const t = toQuery.trim().toLowerCase();
+    const p = provinceQuery.trim().toLowerCase();
+
     return routesForFrom.filter((r) => {
-      const matchTo = !tQuery || r.to.toLowerCase().includes(tQuery.toLowerCase());
+      const matchTo = !t || r.to.toLowerCase().includes(t);
       const matchProvince =
-        !pQuery ||
-        r.offers.some((o) =>
-          (o.toProvince || '').toLowerCase().includes(pQuery.toLowerCase())
-        );
+        !p || r.offers.some((o) => (o.toProvince || '').toLowerCase().includes(p));
       return matchTo && matchProvince;
     });
   }, [selectedFrom, routesForFrom, toQuery, provinceQuery]);
 
-  // Available vehicle types for current routes
   const availableVehicles = useMemo(() => {
     if (!matchedRoutes.length) return [];
     const set = new Set(matchedRoutes.map((r) => r.vehicleType));
@@ -216,50 +147,49 @@ export default function App() {
     );
   }, [matchedRoutes, vehicleOrder]);
 
-  // Display rows
   const displayRows = useMemo(() => {
     if (!selectedFrom) return [];
-    let routes = matchedRoutes;
-    if (selectedVehicle) {
-      routes = routes.filter((r) => canonical(r.vehicleType) === canonical(selectedVehicle));
-    }
-    const rows = [];
+
+    const targetRoutes = selectedVehicle
+      ? matchedRoutes.filter((r) => canonical(r.vehicleType) === canonical(selectedVehicle))
+      : matchedRoutes;
+
     const pQuery = provinceQuery.trim().toLowerCase();
-    routes.forEach((route) => {
-      route.offers
-        .filter((offer) => !pQuery || (offer.toProvince || '').toLowerCase().includes(pQuery))
-        .forEach((offer) => {
-          rows.push({
-            route,
-            offer,
-            from: route.from,
-            to: route.to,
-            vehicleType: route.vehicleType,
-            company: offer.company,
-            cost: offer.cost,
-            originalCost: offer.originalCost ?? offer.cost,
-            isEdited: Boolean(offer.isEdited),
-            receive: offer.receive,
-            toProvince: offer.toProvince,
-            toCity: offer.toCity,
-            toLocation: offer.toLocation,
-            send: offer.send,
-            isMin: offer.cost === route.minCost,
-            vehicleOrder: vehicleOrder.get(route.vehicleType) ?? 999,
-          });
+    const rows = [];
+
+    targetRoutes.forEach((route) => {
+      route.offers.forEach((offer) => {
+        if (pQuery && !(offer.toProvince || '').toLowerCase().includes(pQuery)) return;
+
+        rows.push({
+          route,
+          offer,
+          from: route.from,
+          to: route.to,
+          vehicleType: route.vehicleType,
+          company: offer.company,
+          cost: offer.cost,
+          originalCost: offer.originalCost ?? offer.cost,
+          isEdited: Boolean(offer.isEdited),
+          receive: offer.receive,
+          toProvince: offer.toProvince,
+          toCity: offer.toCity,
+          toLocation: offer.toLocation,
+          send: offer.send,
+          isMin: offer.cost === route.minCost,
+          vehicleOrder: vehicleOrder.get(route.vehicleType) ?? 999,
         });
+      });
     });
 
-    rows.sort((a, b) => {
+    return rows.sort((a, b) => {
       if (a.vehicleOrder !== b.vehicleOrder) return a.vehicleOrder - b.vehicleOrder;
       if (a.cost !== b.cost) return a.cost - b.cost;
       return a.company.localeCompare(b.company, 'th');
     });
-
-    return rows;
   }, [selectedFrom, matchedRoutes, selectedVehicle, provinceQuery, vehicleOrder]);
 
-  // Handlers
+  // --- Handlers ---
   const handleSelectFrom = (val) => {
     setSelectedFrom(val);
     setFromQuery(val);
@@ -269,159 +199,83 @@ export default function App() {
     setActiveDropdown(null);
   };
 
-  const handleEditPriceSave = async (row, newCost) => {
+  const handleEditPriceSave = async (row, newCost, passcode = '') => {
     const updatedCost = Math.round(newCost);
-    row.offer.cost = updatedCost;
-    row.offer.isEdited = row.offer.originalCost != null && updatedCost !== row.offer.originalCost;
-    refreshRouteMin(row.route);
+    const isEdited = row.offer.originalCost != null && updatedCost !== row.offer.originalCost;
 
-    // Save to PostgreSQL if connected
+    // บันทึกลงฐานข้อมูลก่อน แล้วจึงอัปเดตหน้าจอ เพื่อไม่ให้แสดงราคาที่บันทึกไม่สำเร็จ
     if (isUsingPostgres && typeof row.offer.id === 'number') {
       try {
-        await updateCostApi(row.offer.id, updatedCost);
+        await updateCostApi(row.offer.id, updatedCost, passcode);
       } catch (err) {
-        console.error('Failed to update cost in PostgreSQL:', err);
+        showToast(err.message || 'เกิดข้อผิดพลาดในการบันทึกราคาลงฐานข้อมูล');
+        return;
       }
     } else {
-      // Save to localStorage overrides fallback
-      try {
-        const overrides = JSON.parse(localStorage.getItem(STORAGE_KEYS.PRICE_OVERRIDES) || '{}');
-        if (row.offer.isEdited) {
-          overrides[row.offer.id] = {
-            cost: updatedCost,
-            updatedAt: new Date().toISOString(),
-          };
-        } else {
-          delete overrides[row.offer.id];
-        }
-        localStorage.setItem(STORAGE_KEYS.PRICE_OVERRIDES, JSON.stringify(overrides));
-      } catch { /* ignore */ }
+      savePriceOverride(row.offer.id, updatedCost, isEdited);
     }
 
+    row.offer.cost = updatedCost;
+    row.offer.isEdited = isEdited;
+    refreshRouteMin(row.route);
     setData((prev) => ({ ...prev }));
     setEditingRow(null);
     showToast(`อัปเดตราคา ${row.company} เป็น ${formatMoney.format(updatedCost)} บาทแล้ว`);
   };
 
-  const handleRevertPrice = async (row) => {
+  const handleRevertPrice = async (row, passcode = '') => {
     const original = row.offer.originalCost ?? row.offer.cost;
+
+    if (isUsingPostgres && typeof row.offer.id === 'number') {
+      try {
+        await revertCostApi(row.offer.id, passcode);
+      } catch (err) {
+        showToast(err.message || 'เกิดข้อผิดพลาดในการคืนค่าราคาเดิม');
+        return;
+      }
+    } else {
+      savePriceOverride(row.offer.id, original, false);
+    }
+
     row.offer.cost = original;
     row.offer.isEdited = false;
     refreshRouteMin(row.route);
-
-    // Revert in PostgreSQL if connected
-    if (isUsingPostgres && typeof row.offer.id === 'number') {
-      try {
-        await revertCostApi(row.offer.id);
-      } catch (err) {
-        console.error('Failed to revert in PostgreSQL:', err);
-      }
-    } else {
-      try {
-        const overrides = JSON.parse(localStorage.getItem(STORAGE_KEYS.PRICE_OVERRIDES) || '{}');
-        delete overrides[row.offer.id];
-        localStorage.setItem(STORAGE_KEYS.PRICE_OVERRIDES, JSON.stringify(overrides));
-      } catch { /* ignore */ }
-    }
-
     setData((prev) => ({ ...prev }));
     setEditingRow(null);
     showToast(`คืนค่าราคาเดิม ${formatMoney.format(original)} บาท เรียบร้อยแล้ว`);
   };
 
   const handleAddNewData = async (newEntry) => {
-    const { from, to, vehicleType, company, cost, receive, toProvince, toCity, toLocation, send } = newEntry;
-
-    let route = data.routes.find(
-      (item) =>
-        canonical(item.from) === canonical(from) &&
-        canonical(item.to) === canonical(to) &&
-        canonical(item.vehicleType) === canonical(vehicleType)
-    );
-
-    const newOffer = {
-      id: `added-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      company,
-      cost,
-      originalCost: cost,
-      isEdited: false,
-      sourceRow: null,
-      receive,
-      toProvince,
-      toCity,
-      toLocation,
-      send,
-    };
+    let savedId = null;
 
     if (isUsingPostgres) {
+      // ถ้าบันทึกลงฐานข้อมูลไม่สำเร็จ ต้องไม่แสดงว่าสำเร็จ (ไม่เช่นนั้นข้อมูลจะหายหลังรีเฟรช)
       try {
-        const saved = await createCostApi(newEntry);
-        if (saved && saved.item && saved.item.id) {
-          newOffer.id = saved.item.id;
-        }
+        const passcode =
+          localStorage.getItem(STORAGE_KEYS.EDIT_PASSCODE) || DEFAULT_EDIT_PASSCODE;
+        const saved = await createCostApi(newEntry, passcode);
+        savedId = saved?.item?.id;
       } catch (err) {
-        console.error('Failed to insert new cost into PostgreSQL:', err);
+        showToast(err.message || 'บันทึกข้อมูลลงฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+        return;
       }
     }
 
-    if (route) {
-      route.offers.push(newOffer);
-      refreshRouteMin(route);
-    } else {
-      route = {
-        from,
-        to,
-        vehicleType,
-        minCost: cost,
-        minCompany: company,
-        offers: [newOffer],
-      };
-      data.routes.push(route);
-    }
-
-    if (!data.fromValues.some((v) => canonical(v) === canonical(from))) {
-      data.fromValues.push(from);
-    }
-    if (!data.vehicleTypes.some((v) => canonical(v) === canonical(vehicleType))) {
-      data.vehicleTypes.push(vehicleType);
-    }
+    const newOffer = addOfferToDataset(data, newEntry, savedId);
 
     if (!isUsingPostgres) {
-      try {
-        const existing = JSON.parse(localStorage.getItem(STORAGE_KEYS.ADDED_ROUTES) || '[]');
-        const savedRoute = existing.find(
-          (item) =>
-            canonical(item.from) === canonical(from) &&
-            canonical(item.to) === canonical(to) &&
-            canonical(item.vehicleType) === canonical(vehicleType)
-        );
-        if (savedRoute) {
-          savedRoute.offers.push(newOffer);
-          refreshRouteMin(savedRoute);
-        } else {
-          existing.push({
-            from,
-            to,
-            vehicleType,
-            minCost: route.minCost,
-            minCompany: route.minCompany,
-            offers: [newOffer],
-          });
-        }
-        localStorage.setItem(STORAGE_KEYS.ADDED_ROUTES, JSON.stringify(existing));
-      } catch { /* ignore */ }
+      saveLocalAddedRoute(newEntry, newOffer);
     }
 
     setData((prev) => ({ ...prev }));
     setIsAddModalOpen(false);
-    showToast(`บันทึกข้อมูล ${from} → ${to} เรียบร้อยแล้ว`);
+    showToast(`บันทึกข้อมูล ${newEntry.from} → ${newEntry.to} เรียบร้อยแล้ว`);
   };
 
   const handleCopyClipboard = async () => {
     if (!displayRows.length) return;
-    const text = formatTableForClipboard(displayRows, PERCENTAGES);
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(formatTableForClipboard(displayRows, PERCENTAGES));
       showToast(`คัดลอกตาราง ${displayRows.length} รายการแล้ว (สามารถวางใน Excel ได้ทันที)`);
     } catch {
       showToast('ไม่สามารถคัดลอกได้ กรุณาลองใหม่อีกครั้ง');
@@ -429,7 +283,7 @@ export default function App() {
   };
 
   const handleImportExcel = (e) => {
-    const file = e.target.files && e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
@@ -449,9 +303,7 @@ export default function App() {
           });
         });
 
-        localStorage.setItem(STORAGE_KEYS.IMPORTED_DATA, JSON.stringify(parsed));
-        localStorage.removeItem(STORAGE_KEYS.PRICE_OVERRIDES);
-
+        saveImportedData(parsed);
         setData(parsed);
         showToast(`อัปเดตข้อมูลจาก ${file.name} สำเร็จ (${parsed.routes.length} เส้นทาง)`);
       } catch (err) {
@@ -536,8 +388,8 @@ export default function App() {
           <EditPriceModal
             row={editingRow}
             onClose={() => setEditingRow(null)}
-            onSave={(newCost) => handleEditPriceSave(editingRow, newCost)}
-            onRevert={() => handleRevertPrice(editingRow)}
+            onSave={(newCost, passcode) => handleEditPriceSave(editingRow, newCost, passcode)}
+            onRevert={(passcode) => handleRevertPrice(editingRow, passcode)}
           />
         )}
 
@@ -546,7 +398,9 @@ export default function App() {
             fromOptions={fromOptions}
             toOptions={uniqueSorted(data.routes.map((r) => r.to))}
             vehicleOptions={data.vehicleTypes}
-            provinceOptions={uniqueSorted(data.routes.flatMap((r) => r.offers.map((o) => o.toProvince)))}
+            provinceOptions={uniqueSorted(
+              data.routes.flatMap((r) => r.offers.map((o) => o.toProvince))
+            )}
             initialFrom={selectedFrom}
             initialTo={toQuery}
             initialProvince={provinceQuery}

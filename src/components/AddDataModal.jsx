@@ -1,5 +1,18 @@
 import React, { useState } from 'react';
 
+/**
+ * AddDataModal Component - ฟอร์มสำหรับเพิ่มข้อมูลราคาต้นทุนและเส้นทางใหม่
+ * 
+ * คุณสมบัติและการทำงาน (Features & UX):
+ * 1. Smart Default Pre-fill:
+ *    ดึงค่า FROM, TO หรือ Province จากแถบค้นหาที่ผู้ใช้กำลังดูอยู่มาใส่เป็นค่าเริ่มต้นให้อัตโนมัติ
+ * 2. Datalist Autocomplete:
+ *    มี <datalist> แนะนำชื่อสถานที่, จังหวัด และประเภทรถที่มีอยู่เดิม ช่วยลดการพิมพ์ผิด
+ * 3. Input Validation:
+ *    ตรวจสอบว่ามีการกรอกฟิลด์บังคับครบ (FROM, TO, ประเภทรถ, บริษัท, ราคา) และราคาเป็นตัวเลข >= 0
+ * 4. Dialog Containment:
+ *    ตรึงหัวข้อ (.dialog-heading) และปุ่มกด (.dialog-actions) ไว้ พร้อมให้เนื้อหา (.dialog-body) เลื่อนได้อิสระ
+ */
 export default function AddDataModal({
   fromOptions,
   toOptions,

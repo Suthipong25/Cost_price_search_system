@@ -2,13 +2,29 @@ import express from 'express';
 import cors from 'cors';
 import pool from './db.js';
 
+/**
+ * PostgreSQL Backend REST API Server
+ * สำหรับระบบค้นหาราคาต้นทุนค่าขนส่ง (Perkin Logistics (Thailand) Co., Ltd.)
+ * 
+ * หน้าที่หลัก:
+ * 1. ให้บริการ API สำหรับ Frontend ในการดึงและบันทึกข้อมูลราคาต้นทุนแบบ Real-time
+ * 2. ป้องกันความปลอดภัยระดับ Backend ด้วย Passcode Authentication Header (`x-edit-passcode`)
+ * 3. จัดกลุ่มข้อมูลแบบ Flat Table ใน PostgreSQL ให้อยู่ในโครงสร้าง Nested Routes & Offers ที่ Frontend ใช้งานได้ทันที
+ */
+
 const app = express();
 const port = process.env.PORT || 5000;
 
 app.use(cors());
 app.use(express.json());
 
-// Helper: Format database rows into nested routes structure
+/**
+ * Helper: แปลงแถวข้อมูลดิบแบบ Flat Rows จาก PostgreSQL (ตาราง vehicle_costs)
+ * ให้อยู่ในโครงสร้าง Nested Routes ที่จัดกลุ่มตาม: ต้นทาง (FROM) + ปลายทาง (TO) + ประเภทรถ (Vehicle Type)
+ * 
+ * @param {Array<Object>} rows - ผลลัพธ์จาก SQL SELECT * FROM vehicle_costs
+ * @returns {Object} โครงสร้าง JSON ที่มี routes, vehicleTypes, fromValues พร้อมคำนวณ minCost
+ */
 function formatRoutesFromRows(rows) {
   const routesMap = new Map();
   const fromSet = new Set();
@@ -25,6 +41,7 @@ function formatRoutesFromRows(rows) {
     fromSet.add(from);
     vehicleSet.add(vehicleType);
 
+    // สร้าง Composite Key เพื่อรวมข้อเสนอของแต่ละบริษัทในเส้นทางเดียวกัน
     const key = `${from.toUpperCase()}|||${to.toUpperCase()}|||${vehicleType.toUpperCase()}`;
     if (!routesMap.has(key)) {
       routesMap.set(key, {
@@ -53,6 +70,8 @@ function formatRoutesFromRows(rows) {
     };
 
     route.offers.push(offer);
+
+    // ตรวจสอบและอัปเดตราคาต้นทุนต่ำสุดของเส้นทางนี้
     if (cost < route.minCost) {
       route.minCost = cost;
       route.minCompany = row.company;
@@ -72,7 +91,10 @@ function formatRoutesFromRows(rows) {
   };
 }
 
-// 1. ดึงข้อมูลราคาและเส้นทางทั้งหมด
+/**
+ * 1. ดึงข้อมูลราคาและเส้นทางทั้งหมด
+ * Method: GET /api/costs
+ */
 app.get('/api/costs', async (req, res) => {
   try {
     const result = await pool.query(
@@ -86,24 +108,54 @@ app.get('/api/costs', async (req, res) => {
   }
 });
 
-// 2. อัปเดตราคาต้นทุน
-app.put('/api/costs/:id', async (req, res) => {
+/**
+ * Middleware: ตรวจสอบความถูกต้องของรหัสผ่านยืนยันสิทธิ์ (Passcode Verification)
+ * ป้องกันผู้ไม่ได้รับอนุญาตส่งคำขอแก้ไขหรือลบราคาตรงเข้ามาที่ API
+ */
+// ไม่มีค่า fallback ในโค้ด: ถ้าไม่ได้ตั้ง EDIT_PASSCODE ใน .env จะปฏิเสธทุกคำขอเขียน (fail-closed)
+const EDIT_PASSCODE = (process.env.EDIT_PASSCODE || '').trim();
+
+function verifyEditPasscode(req, res, next) {
+  if (!EDIT_PASSCODE) {
+    return res.status(503).json({ error: 'ยังไม่ได้ตั้งค่า EDIT_PASSCODE บนเซิร์ฟเวอร์' });
+  }
+  const passcode = req.headers['x-edit-passcode'];
+  if (!passcode || String(passcode).trim() !== EDIT_PASSCODE) {
+    return res.status(401).json({
+      error: 'ไม่ได้รับอนุญาต: รหัสผ่านยืนยันสิทธิ์ไม่ถูกต้อง (Unauthorized)',
+    });
+  }
+  next();
+}
+
+/**
+ * 2. อัปเดตราคาต้นทุนของผู้ให้บริการ
+ * Method: PUT /api/costs/:id
+ * Header: x-edit-passcode: <passcode>
+ * Body: { cost: number }
+ */
+app.put('/api/costs/:id', verifyEditPasscode, async (req, res) => {
   const { id } = req.params;
   const { cost } = req.body;
   const numCost = parseFloat(cost);
 
+  if (!/^\d+$/.test(id)) {
+    return res.status(400).json({ error: 'รหัสรายการไม่ถูกต้อง' });
+  }
   if (!Number.isFinite(numCost) || numCost < 0) {
     return res.status(400).json({ error: 'ราคาต้องเป็นตัวเลขมากกว่าหรือเท่ากับ 0' });
   }
 
   try {
+    // ดึงราคาต้นฉบับเพื่อนำมาเปรียบเทียบว่ามีการเปลี่ยนแปลงจากเดิมหรือไม่
     const checkRes = await pool.query('SELECT original_cost FROM vehicle_costs WHERE id = $1', [id]);
     if (checkRes.rows.length === 0) {
       return res.status(404).json({ error: 'ไม่พบรายการที่ต้องการแก้ไข' });
     }
 
     const originalCost = parseFloat(checkRes.rows[0].original_cost);
-    const isEdited = Math.round(numCost) !== Math.round(originalCost);
+    // เทียบค่าตรง ๆ ให้ตรงกับ Frontend (Frontend ปัดเป็นจำนวนเต็มก่อนส่ง)
+    const isEdited = numCost !== originalCost;
 
     const updateRes = await pool.query(
       `UPDATE vehicle_costs 
@@ -124,9 +176,16 @@ app.put('/api/costs/:id', async (req, res) => {
   }
 });
 
-// 3. คืนค่าราคาเดิม (Revert)
-app.post('/api/costs/revert/:id', async (req, res) => {
+/**
+ * 3. คืนค่าราคาเดิม (Revert to Original Cost)
+ * Method: POST /api/costs/revert/:id
+ * Header: x-edit-passcode: <passcode>
+ */
+app.post('/api/costs/revert/:id', verifyEditPasscode, async (req, res) => {
   const { id } = req.params;
+  if (!/^\d+$/.test(id)) {
+    return res.status(400).json({ error: 'รหัสรายการไม่ถูกต้อง' });
+  }
   try {
     const result = await pool.query(
       `UPDATE vehicle_costs 
@@ -151,8 +210,12 @@ app.post('/api/costs/revert/:id', async (req, res) => {
   }
 });
 
-// 4. เพิ่มข้อมูลใหม่
-app.post('/api/costs', async (req, res) => {
+/**
+ * 4. เพิ่มข้อมูลเส้นทางและราคาใหม่
+ * Method: POST /api/costs
+ * Body: { from, to, vehicleType, company, cost, receive, toProvince, toCity, toLocation, send }
+ */
+app.post('/api/costs', verifyEditPasscode, async (req, res) => {
   const {
     from,
     to,
@@ -191,7 +254,10 @@ app.post('/api/costs', async (req, res) => {
   }
 });
 
-// Health check
+/**
+ * Health Check Endpoint
+ * ตรวจสอบสถานะการทำงานของ API Server
+ */
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', serverTime: new Date().toISOString() });
 });

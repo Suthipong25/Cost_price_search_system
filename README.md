@@ -1,129 +1,118 @@
-# 🚛 ระบบค้นหาข้อมูลต้นทุนรถขนส่ง (Vehicle Cost Search System)
+# 🚛 ระบบค้นหาต้นทุนรถขนส่งและคำนวณราคาขาย (Freight Cost & Pricing Matrix)
+### Perkin Logistics (Thailand) Co., Ltd.
 
-ระบบเปรียบเทียบและจัดการต้นทุนรถขนส่งสินค้าตามเส้นทางจากข้อมูลฝ่าย Logistics พร้อมคำนวณราคาขายตามอัตรากำไร (Margin) พัฒนาด้วย **React (Vite)** และเชื่อมต่อฐานข้อมูล **PostgreSQL** แบบ Real-time
-
----
-
-## ✨ ไฮไลต์และความสามารถหลัก
-
-- 🔍 **ค้นหาและกรองเส้นทางรวดเร็ว:** ค้นหาด้วย **FROM (ต้นทาง)**, **TO (ปลายทาง)**, จังหวัด (ไทย/อังกฤษ) และกรองตามประเภทรถ
-- 🏷️ **ไฮไลต์ราคาต่ำสุด (Lowest Cost):** คำนวณและแสดงป้ายกำกับ `ต่ำสุด` สำหรับบริษัทที่เสนอราคาดีที่สุดในแต่ละประเภทรถ
-- 📊 **คำนวณอัตรากำไรอัตโนมัติ:** แสดงราคาขายบวกกำไรครอบคลุมทุกระดับ **10%, 12%, 15%, 18%, 21%, 24%, 27%, 30%**
-- ✏️ **แก้ไขราคาและเพิ่มเส้นทางได้ทันที:** มีฟอร์มแก้ไขราคา (พร้อมปุ่มคืนค่าเดิม) และฟอร์มเพิ่มเส้นทางใหม่ โดยบันทึกลงฐานข้อมูลทันที
-- 📁 **รองรับการทำงานร่วมกับ Excel & SharePoint:**
-  - นำเข้าไฟล์ `.xlsx` เพื่ออัปเดตราคาจาก SharePoint
-  - ส่งออกผลลัพธ์เป็นไฟล์ Excel ล่าสุด
-  - ปุ่มคัดลอกตารางเพื่อนำไปวางใน Excel ได้ทันที
+ระบบจัดการต้นทุนขนส่งสินค้า เปรียบเทียบราคาผู้รับเหมา และคำนวณราคาขายตามอัตรากำไร (Multi-Tier Margin Matrix) พัฒนาด้วย **React 18 (Vite)** เชื่อมโยงฐานข้อมูล **PostgreSQL** แบบ Real-time พร้อมโหมดสำรองข้อมูลออฟไลน์ (Offline Fallback) และระบบรักษาความปลอดภัยด้วยรหัสผ่าน
 
 ---
 
-## 🛠️ สถาปัตยกรรมระบบ (Tech Stack)
+## 📚 เอกสารคู่มือระบบ (Documentation Hub)
 
-| ส่วนของระบบ | เทคโนโลยีที่ใช้ | รายละเอียด |
+โปรเจกต์นี้ได้แยกเอกสารคู่มือออกเป็น 2 ฉบับตามกลุ่มผู้ใช้งานอย่างชัดเจน:
+
+| เอกสาร | สำหรับใคร | ลิงก์เข้าอ่าน |
+| :--- | :--- | :---: |
+| 📖 **คู่มือการใช้งานระบบ (User Manual)** | ฝ่ายปฏิบัติการ (Operations), ฝ่ายจัดซื้อ (Procurement), ฝ่ายขาย (Pricing) | [👉 เปิดอ่านคู่มือผู้ใช้](./docs/USER_MANUAL.md) |
+| 💻 **คู่มือนักพัฒนาซอฟต์แวร์ (Developer Guide)** | Software Engineers, Fullstack Developers, IT Support | [👉 เปิดอ่านคู่มือนักพัฒนา](./docs/DEVELOPER_GUIDE.md) |
+
+---
+
+## ✨ ไฮไลต์และความสามารถหลักของระบบ (Key Features)
+
+- 🔍 **ค้นหาและกรองเส้นทางอัจฉริยะ:** ค้นหาด้วย **ต้นทาง (FROM)**, **ปลายทาง (TO LOCATION)**, **จังหวัด (PROVINCE)** ทั้งไทยและอังกฤษ และกรองตาม **ประเภทรถ (VEHICLE)**
+- 🏷️ **ไฮไลต์เรตราคาต่ำสุดอัตโนมัติ (Lowest Cost):** ค้นหาและติดป้ายไฟกะพริบสีเขียว `ต่ำสุด` ให้กับบริษัทขนส่งที่เสนอราคาดีที่สุดในแต่ละกลุ่มรถ พร้อมดึงขึ้นมาอยู่แถวบนสุดเสมอ
+- 📊 **คำนวณราคาขายบวกกำไรแบบเรียลไทม์ (Margin Matrix):** คำนวณราคาขายครอบคลุม 8 ระดับ (**+10%, +12%, +15%, +18%, +21%, +24%, +27%, +30%**) โดยเน้นเรตมาตรฐาน **`+18% (STD)`**
+- 🔒 **ระบบความปลอดภัยล็อกการแก้ไขราคาด้วยรหัสผ่าน:** มีระบบยืนยันสิทธิ์ด้วยรหัสผ่าน `Perkin@1234` ป้องกันการกดแก้ราคาโดยไม่ได้รับอนุญาตทั้งที่หน้าต่าง Modal และ Backend Express Middleware
+- 📁 **การทำงานร่วมกับ Microsoft Excel & SharePoint:**
+  - **คัดลอกตาราง (One-Click Copy):** กดปุ่มคัดลอกแล้วนำไปกด `Ctrl + V` วางใน Microsoft Excel ได้ทันทีโดยตารางไม่แตก
+  - **ส่งออกไฟล์ Excel (.xlsx):** ดาวน์โหลดตารางราคาขายชุดล่าสุดออกมาเป็นไฟล์สเปรดชีต
+  - **อัปเดตจาก Excel:** นำไฟล์ราคาชุดใหม่จากส่วนกลางมาอัปเดตเข้าระบบ
+  - **ลิงก์ตรง SharePoint:** เชื่อมโยงไปยังไฟล์ Excel กลางบน Microsoft 365 SharePoint ของบริษัท
+- 🛡️ **สถาปัตยกรรม Hybrid (Online + Offline Resilience):** บันทึกข้อมูลลงฐานข้อมูล PostgreSQL เป็นหลัก แต่หากเน็ตเวิร์กหลุดหรือไม่มีเซิร์ฟเวอร์ ระบบจะสลับไปใช้ LocalStorage อัตโนมัติ หน้าเว็บไม่มีวันค้าง
+
+---
+
+## 🛠️ สถาปัตยกรรมเทคโนโลยี (Tech Stack)
+
+| ส่วนประกอบ | เทคโนโลยี | หน้าที่ |
 | :--- | :--- | :--- |
-| **Frontend** | React 18, Vite | UI คมชัด ค้นหารวดเร็ว พร้อมระบบตัวช่วยพิมพ์ค้นหา |
-| **Backend API** | Node.js, Express.js | จัดการ REST API สำหรับดึง แก้ไข และเพิ่มข้อมูลต้นทุน |
-| **Database** | PostgreSQL | จัดเก็บข้อมูลต้นทุนในตาราง `vehicle_costs` ปลอดภัยและถาวร |
-| **Office Tooling** | SheetJS (xlsx) | ประมวลผลและแปลงไฟล์สเปรดชีต Excel |
+| **Frontend** | React 18, Vite | UI Single Page Application สไตล์ Linear / Corporate Console |
+| **Backend API** | Node.js, Express.js | REST API จัดการดึง แก้ไข คืนค่า และเพิ่มข้อมูลต้นทุน |
+| **Database** | PostgreSQL | จัดเก็บข้อมูลในตาราง `vehicle_costs` รองรับทั้ง LAN Server และ Cloud |
+| **Styling** | Pure CSS (CSS Variables) | ไม่มีเฟรมเวิร์ก CSS หนักๆ เบา คมชัด คอนทราสต์ผ่านมาตรฐาน WCAG AA |
+| **Office Integration** | SheetJS (xlsx) | อ่าน เขียน และแปลงข้อมูลไฟล์สเปรดชีต Excel |
 
 ---
 
-## 🚀 วิธีการเริ่มต้นใช้งาน (Quick Start)
+## ⚡ เริ่มต้นใช้งานด่วน (Quick Start for Developers)
 
-### 1. ติดตั้ง Dependencies (ทำเฉพาะครั้งแรก)
+### 1. ติดตั้ง Dependencies
 ```bash
 npm install
 ```
 
-### 2. ตั้งค่าการเชื่อมต่อฐานข้อมูล (`.env`)
-คัดลอกไฟล์ `.env.example` เป็น `.env` แล้วระบุข้อมูลการเชื่อมต่อตามความเหมาะสม:
+### 2. ตั้งค่าไฟล์สภาพแวดล้อม (`.env`)
+คัดลอก `.env.example` เป็น `.env` และระบุการเชื่อมต่อฐานข้อมูล PostgreSQL:
 ```env
 PORT=5000
-DB_HOST=your_db_host
+DB_HOST=192.168.1.148       # หรือ localhost
 DB_PORT=5432
-DB_USER=your_db_user
-DB_PASSWORD=your_db_password
-DB_NAME=your_db_name
+DB_USER=postgres
+DB_PASSWORD=Perkin2Logistics
+DB_NAME=Test001
+EDIT_PASSCODE=Perkin@1234
 ```
-> **หมายเหตุ:** ไฟล์ `.env` มีการใส่ไว้ใน `.gitignore` เรียบร้อยแล้ว เพื่อความปลอดภัย ห้ามนำไฟล์ `.env` ที่มีรหัสผ่านจริงขึ้น Git เด็ดขาด
 
-### 3. สร้างตารางและนำเข้าข้อมูลตั้งต้น (Database Seeding)
-ดับเบิลคลิกไฟล์ **`scripts/seed.bat`** หรือรันผ่าน Terminal:
+### 3. นำเข้าข้อมูลเริ่มต้น (Seeding)
 ```bash
 npm run seed
 ```
-*(ระบบจะสร้างตาราง `vehicle_costs` และนำเข้าข้อมูลตั้งต้น 464 เส้นทาง รวม 784 รายการราคาเข้าสู่ฐานข้อมูลอัตโนมัติ)*
 
-### 4. เปิดใช้งานระบบ
-ดับเบิลคลิกไฟล์ **`start_all.bat`** 
-ระบบจะเปิดบริการทั้งสองส่วนพร้อมกัน:
-- 🌐 **Frontend (Web):** [http://localhost:3000](http://localhost:3000)
-- ⚙️ **Backend API:** [http://localhost:5000](http://localhost:5000)
-
----
-
-## 📋 รายละเอียดคอลัมน์ในตาราง
-
-| คอลัมน์ | รายละเอียด |
-| :--- | :--- |
-| **FROM** | สถานที่ต้นทาง (จุดรับสินค้า) |
-| **รับ** | จุดรับสินค้าย่อย/คลังสินค้า |
-| **To province** | จังหวัดปลายทาง |
-| **To City** | อำเภอ/เมืองปลายทาง |
-| **To location** | จุดส่งสินค้า/ชื่อโรงงานหรือนิคมฯ |
-| **ส่ง** | รายละเอียดจุดส่ง |
-| **ประเภทรถ** | ชนิดของรถบรรทุก เช่น 4W, 6W, 10W, เทรลเลอร์, หัวลากตู้สั้น/ยาว |
-| **บริษัท** | ชื่อบริษัทขนส่งที่ให้บริการ |
-| **ราคาต้นทุน** | ต้นทุนสุทธิ (แสดงป้าย *ต่ำสุด* หรือ *แก้ไขแล้ว*) |
-| **10% – 30%** | ราคาขายที่คำนวณบวกกำไรตามสัดส่วน |
+### 4. รันระบบ (เปิดพร้อมกันทั้ง Frontend + Backend)
+ดับเบิลคลิกไฟล์ **`start_all.bat`** หรือรันผ่าน Terminal:
+```bash
+npm run server    # รัน Backend Port 5000
+npm run dev       # รัน Frontend Port 3000
+```
+- เข้าใช้งานได้ที่: **[http://localhost:3000](http://localhost:3000)**
 
 ---
 
-## 📂 โครงสร้างโฟลเดอร์โปรเจกต์ (Clean Architecture)
+## 📂 โครงสร้างโปรเจกต์โดยย่อ
 
 ```text
 Cost_price_search_system/
-├── data/                              # ไฟล์ข้อมูลต้นทาง (Excel / Raw Data)
-│   └── 2026.10.03 ราคาต้นทุนรถ.xlsx
-├── server/                            # Backend API (Node.js + Express + PostgreSQL)
-│   ├── db.js                          # Database Pool เชื่อมต่อ PostgreSQL แบบรวมศูนย์
-│   ├── server.js                      # Express REST API Server
-│   ├── seed.js                        # สคริปต์สร้างตารางและ Seed ข้อมูลลง Database
-│   └── schema.sql                     # SQL DDL สร้างตาราง vehicle_costs และ Indexes
-├── scripts/                           # สคริปต์คำสั่งและงานบำรุงรักษา
+├── data/                              # ไฟล์ Excel ข้อมูลต้นทาง
+├── docs/                              # เอกสารคู่มือระบบ
+│   ├── USER_MANUAL.md                 # 📖 คู่มือการใช้งานสำหรับผู้ใช้ทั่วไป
+│   └── DEVELOPER_GUIDE.md             # 💻 คู่มือนักพัฒนาซอฟต์แวร์
+├── public/                            # โลโก้และ Static Assets
+│   └── perkin-logo.png                # โลโก้บริษัท Perkin Logistics
+├── scripts/                           # สคริปต์ช่วยงานบำรุงรักษา
 │   ├── seed.bat                       # สคริปต์นำเข้าข้อมูลเข้า PostgreSQL
-│   ├── start_dev.bat                  # สคริปต์รันเฉพาะ Frontend สำหรับ Dev
-│   ├── update_from_excel.bat          # สคริปต์อัปเดตข้อมูลจากไฟล์ Excel
-│   └── update_from_excel.js           # โค้ดแปลงข้อมูล Excel ลงไฟล์ระบบ
-├── src/                               # Frontend (React 18 + Vite)
-│   ├── components/                    # แยก Component ตามหน้าที่ (Single Responsibility)
-│   │   ├── Header.jsx                 # ส่วนหัวกระดาษและชื่อระบบ
-│   │   ├── LookupStrip.jsx            # แถบค้นหา FROM/TO/จังหวัด/ประเภทรถ พร้อม Dropdown
-│   │   ├── ResultToolbar.jsx          # แถบเครื่องมือจัดการ (SharePoint, Import, Export, Copy, Print)
-│   │   ├── PriceTable.jsx             # ตารางแสดงราคา เปรียบเทียบ และคำนวณ Margin
-│   │   ├── EditPriceModal.jsx         # Modal หน้าต่างแก้ไขราคาและปุ่มคืนค่าเดิม
-│   │   ├── AddDataModal.jsx           # Modal หน้าต่างเพิ่มเส้นทางและข้อมูลใหม่
-│   │   └── Toast.jsx                  # กล่องข้อความแจ้งเตือนสถานะการทำงาน
-│   ├── constants/                     # ค่าคงที่ระบบ (Margin %, Storage Keys, ชื่อจังหวัด)
-│   │   └── index.js
-│   ├── services/                      # API Client สำหรับเรียกใช้งาน Backend REST API
-│   │   └── api.js
-│   ├── utils/                         # ฟังก์ชัน Utility (Formatters, ตรรกะค้นหา, จัดการ Excel)
-│   │   ├── excel.js
-│   │   └── formatters.js
-│   ├── App.jsx                        # Root Controller Component
-│   ├── main.jsx                       # จุดเริ่มต้น React application
-│   ├── data.js                        # ข้อมูลสำรองตั้งต้นสำหรับระบบ
-│   └── styles.css                     # สไตล์ตกแต่ง UI ระบบ
-├── legacy/                            # ไฟล์ต้นแบบ Vanilla JS เดิม (แยกเก็บไว้เป็นประวัติ)
-├── start_all.bat                      # [Main] ดับเบิลคลิกเพื่อเปิดทั้ง Backend และ Frontend ในคลิกเดียว
+│   ├── start_dev.bat                  # สคริปต์รันเฉพาะ Frontend
+│   ├── update_from_excel.bat          # สคริปต์อัปเดตข้อมูลจาก Excel
+│   └── update_from_excel.js           # โค้ดแปลงสเปรดชีตเข้าสู่ระบบ
+├── server/                            # Backend API (Express.js + PostgreSQL)
+│   ├── db.js                          # Database Pool Singleton
+│   ├── schema.sql                     # DDL สร้างตาราง vehicle_costs และ Index
+│   ├── seed.js                        # สคริปต์อ่าน Excel และ Insert เข้า PostgreSQL
+│   └── server.js                      # Express API Endpoints & Passcode Middleware
+├── src/                               # Frontend Codebase (React 18 + Vite)
+│   ├── components/                    # React Components (Header, Table, Modals)
+│   ├── constants/                     # ค่าคงที่ระบบและรหัสผ่าน
+│   ├── services/                      # API Client ฟังก์ชันยิง HTTP Fetch
+│   ├── utils/                         # ฟังก์ชันคำนวณ, Formatter, จัดการ Excel
+│   ├── App.jsx                        # Root Controller State
+│   └── styles.css                     # ดีไซน์ระบบทั้งหมด (Corporate Linear Style)
+├── legacy/                            # โค้ดเก่าเดิม (Vanilla JS) ที่แยกเก็บไว้เป็นประวัติ
+├── start_all.bat                      # [Main] ดับเบิลคลิกเพื่อรันทั้งระบบในคลิกเดียว
 ├── index.html                         # Entry HTML สำหรับ Vite
-├── vite.config.js                     # การตั้งค่า Vite & Code Splitting
-├── package.json                       # รายการ Dependencies และ NPM Scripts
-├── .env.example                       # ตัวอย่างการตั้งค่าตัวแปรสภาพแวดล้อม
-└── README.md                          # คู่มือการใช้งานระบบ
+├── vite.config.js                     # การตั้งค่า Vite (Proxy, Build Chunks, Dev Server)
+├── package.json                       # รายการ Dependencies และคำสั่ง NPM Scripts
+└── README.md                          # ศูนย์รวมข้อมูลและภาพรวมโปรเจกต์
 ```
 
 ---
 
-
+**จัดทำและดูแลโดย:** ฝ่ายพัฒนาระบบและเทคโนโลยีสารสนเทศ (IT & Logistics Operations)  
+**บริษัท เพอร์คิน โลจิสติกส์ (ประเทศไทย) จำกัด**

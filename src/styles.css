@@ -1021,6 +1021,36 @@ td.margin-std {
   box-shadow: 0 0 0 1px var(--pk-navy);
 }
 
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.password-input-wrap input {
+  padding-right: 38px;
+}
+.password-toggle-btn {
+  position: absolute;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.password-toggle-btn:hover {
+  color: var(--pk-navy);
+  background: var(--surface-muted);
+}
+
 .dialog-hint {
   font-size: 0.78rem;
   color: var(--text-muted);
@@ -1030,10 +1060,20 @@ td.margin-std {
 }
 
 .dialog-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: var(--radius-sm);
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--pk-red);
+}
+.dialog-error svg {
+  flex-shrink: 0;
 }
 
 .optional-details {
