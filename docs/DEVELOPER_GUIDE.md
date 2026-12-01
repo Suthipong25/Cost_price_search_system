@@ -86,7 +86,7 @@ DB_PORT=5432
 DB_USER=postgres            # Username ของ PostgreSQL
 DB_PASSWORD=Perkin2Logistics # Password ของ PostgreSQL
 DB_NAME=Test001             # ชื่อ Database
-EDIT_PASSCODE=Perkin@1234   # รหัสผ่านสำหรับอนุมัติการแก้ไขราคา
+EDIT_PASSCODE=<ตั้งรหัสของคุณเอง>   # รหัสผ่านสำหรับอนุมัติการแก้ไขราคา
 ```
 
 > **ข้อควรระวัง:** ไฟล์ `.env` มีความลับของระบบและรหัสผ่านฐานข้อมูล ห้าม Commit ขึ้น Git (ระบบได้เพิ่มใน `.gitignore` เรียบร้อยแล้ว)
@@ -152,7 +152,7 @@ start_all.bat
    DB_USER=neondb_owner
    DB_PASSWORD=your_neon_password
    DB_NAME=neondb
-   EDIT_PASSCODE=Perkin@1234
+   EDIT_PASSCODE=<ตั้งรหัสของคุณเอง>
    ```
 3. หากผู้ให้บริการต้องการ SSL ให้เปิดไฟล์ `server/db.js` และเปิดใช้งานค่า SSL:
    ```javascript

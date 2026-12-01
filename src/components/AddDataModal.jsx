@@ -37,14 +37,17 @@ export default function AddDataModal({
     send: '',
   });
   const [error, setError] = useState('');
+  const [passcode, setPasscode] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     const costNum = Number(formData.cost);
     if (
       !formData.from ||
@@ -57,10 +60,15 @@ export default function AddDataModal({
       setError('กรุณากรอก FROM, TO, ประเภทรถ, บริษัท และราคาต้นทุนให้ครบถ้วน');
       return;
     }
-    onSave({
-      ...formData,
-      cost: costNum,
-    });
+    if (!passcode.trim()) {
+      setError('กรุณากรอกรหัสผ่านเพื่อยืนยันการเพิ่มข้อมูล');
+      return;
+    }
+    // ป้องกันกดซ้ำระหว่างบันทึก (กันข้อมูลซ้ำในฐานข้อมูล) และแสดง error จาก Server ในหน้าต่างนี้
+    setIsSaving(true);
+    const errMsg = await onSave({ ...formData, cost: costNum }, passcode.trim());
+    if (errMsg) setError(errMsg);
+    setIsSaving(false);
   };
 
   return (
@@ -204,6 +212,22 @@ export default function AddDataModal({
             </div>
           </details>
 
+          <label className="field">
+            <span className="field-label">รหัสผ่านยืนยันสิทธิ์ *</span>
+            <input
+              name="passcode"
+              type="password"
+              required
+              autoComplete="current-password"
+              placeholder="กรอกรหัสผ่านยืนยันสิทธิ์"
+              value={passcode}
+              onChange={(e) => {
+                setPasscode(e.target.value);
+                if (error) setError('');
+              }}
+            />
+          </label>
+
           {error && (
             <p className="dialog-error" role="alert">
               {error}
@@ -215,8 +239,8 @@ export default function AddDataModal({
           <button className="utility-button" type="button" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="search-button" type="submit">
-            บันทึกข้อมูล
+          <button className="search-button" type="submit" disabled={isSaving}>
+            {isSaving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
           </button>
         </div>
       </form>

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import cors from 'cors';
 import pool from './db.js';
@@ -115,12 +116,55 @@ app.get('/api/costs', async (req, res) => {
 // ไม่มีค่า fallback ในโค้ด: ถ้าไม่ได้ตั้ง EDIT_PASSCODE ใน .env จะปฏิเสธทุกคำขอเขียน (fail-closed)
 const EDIT_PASSCODE = (process.env.EDIT_PASSCODE || '').trim();
 
+// เทียบรหัสแบบ constant-time (ผ่าน SHA-256 ให้ความยาวเท่ากันเสมอ) ป้องกันการเดารหัสจากเวลาตอบกลับ
+const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest();
+const passcodeMatches = (input) =>
+  crypto.timingSafeEqual(sha256(String(input).trim()), sha256(EDIT_PASSCODE));
+
+// จำกัดจำนวนครั้งที่กรอกรหัสผิดต่อ IP (กันการสุ่มเดารหัส) — เก็บในหน่วยความจำ รีเซ็ตเมื่อ restart
+const FAIL_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 20;
+const failedAttempts = new Map(); // ip -> { count, firstAt }
+
+function isLockedOut(ip, now) {
+  const entry = failedAttempts.get(ip);
+  if (!entry) return false;
+  if (now - entry.firstAt > FAIL_WINDOW_MS) {
+    failedAttempts.delete(ip);
+    return false;
+  }
+  return entry.count >= MAX_FAILED_ATTEMPTS;
+}
+
+function recordFailedAttempt(ip, now) {
+  if (failedAttempts.size > 10000) {
+    for (const [key, entry] of failedAttempts) {
+      if (now - entry.firstAt > FAIL_WINDOW_MS) failedAttempts.delete(key);
+    }
+  }
+  const entry = failedAttempts.get(ip);
+  if (!entry || now - entry.firstAt > FAIL_WINDOW_MS) {
+    failedAttempts.set(ip, { count: 1, firstAt: now });
+  } else {
+    entry.count += 1;
+  }
+}
+
+// id ต้องเป็นจำนวนเต็มบวกในช่วงของ PostgreSQL SERIAL (int4)
+const isValidId = (id) => /^\d{1,10}$/.test(id) && Number(id) >= 1 && Number(id) <= 2147483647;
+
 function verifyEditPasscode(req, res, next) {
   if (!EDIT_PASSCODE) {
     return res.status(503).json({ error: 'ยังไม่ได้ตั้งค่า EDIT_PASSCODE บนเซิร์ฟเวอร์' });
   }
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  if (isLockedOut(ip, now)) {
+    return res.status(429).json({ error: 'กรอกรหัสผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่' });
+  }
   const passcode = req.headers['x-edit-passcode'];
-  if (!passcode || String(passcode).trim() !== EDIT_PASSCODE) {
+  if (!passcode || !passcodeMatches(passcode)) {
+    recordFailedAttempt(ip, now);
     return res.status(401).json({
       error: 'ไม่ได้รับอนุญาต: รหัสผ่านยืนยันสิทธิ์ไม่ถูกต้อง (Unauthorized)',
     });
@@ -139,7 +183,7 @@ app.put('/api/costs/:id', verifyEditPasscode, async (req, res) => {
   const { cost } = req.body;
   const numCost = parseFloat(cost);
 
-  if (!/^\d+$/.test(id)) {
+  if (!isValidId(id)) {
     return res.status(400).json({ error: 'รหัสรายการไม่ถูกต้อง' });
   }
   if (!Number.isFinite(numCost) || numCost < 0) {
@@ -183,7 +227,7 @@ app.put('/api/costs/:id', verifyEditPasscode, async (req, res) => {
  */
 app.post('/api/costs/revert/:id', verifyEditPasscode, async (req, res) => {
   const { id } = req.params;
-  if (!/^\d+$/.test(id)) {
+  if (!isValidId(id)) {
     return res.status(400).json({ error: 'รหัสรายการไม่ถูกต้อง' });
   }
   try {

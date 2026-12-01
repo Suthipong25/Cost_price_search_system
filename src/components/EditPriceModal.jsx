@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { formatMoney } from '../utils/formatters.js';
-import { DEFAULT_EDIT_PASSCODE, STORAGE_KEYS } from '../constants/index.js';
 
 /**
  * EditPriceModal Component - หน้าต่าง Modal สำหรับแก้ไขและคืนค่าราคาต้นทุน
@@ -11,9 +10,7 @@ export default function EditPriceModal({ row, onClose, onSave, onRevert }) {
   const [showPasscode, setShowPasscode] = useState(false);
   const [error, setError] = useState('');
 
-  const activePasscode =
-    (typeof window !== 'undefined' && localStorage.getItem(STORAGE_KEYS.EDIT_PASSCODE)) ||
-    DEFAULT_EDIT_PASSCODE;
+  const [isSaving, setIsSaving] = useState(false);
 
   const validatePasscode = (actionLabel) => {
     const trimmed = passcode.trim();
@@ -21,11 +18,17 @@ export default function EditPriceModal({ row, onClose, onSave, onRevert }) {
       setError(`กรุณากรอกรหัสผ่านเพื่อยืนยัน${actionLabel}`);
       return null;
     }
-    if (trimmed !== activePasscode.trim()) {
-      setError('รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
-      return null;
-    }
     return trimmed;
+  };
+
+  // รหัสผ่านตรวจที่ Server เท่านั้น (ไม่เก็บรหัสไว้ในโค้ดฝั่ง client)
+  // onSave/onRevert คืนข้อความ error เมื่อบันทึกไม่สำเร็จ เพื่อแสดงในหน้าต่างนี้
+  const runAction = async (action) => {
+    if (isSaving) return;
+    setIsSaving(true);
+    const errMsg = await action();
+    if (errMsg) setError(errMsg);
+    setIsSaving(false);
   };
 
   const handleSubmit = (e) => {
@@ -37,14 +40,14 @@ export default function EditPriceModal({ row, onClose, onSave, onRevert }) {
     }
     const verifiedPasscode = validatePasscode('การแก้ไขราคา');
     if (verifiedPasscode) {
-      onSave(num, verifiedPasscode);
+      runAction(() => onSave(num, verifiedPasscode));
     }
   };
 
   const handleRevertClick = () => {
     const verifiedPasscode = validatePasscode('การคืนค่าราคาเดิม');
     if (verifiedPasscode) {
-      onRevert(verifiedPasscode);
+      runAction(() => onRevert(verifiedPasscode));
     }
   };
 
@@ -115,7 +118,7 @@ export default function EditPriceModal({ row, onClose, onSave, onRevert }) {
                 type={showPasscode ? 'text' : 'password'}
                 required
                 autoComplete="current-password"
-                placeholder="กรอกรหัสผ่าน (เช่น Perkin@1234)..."
+                placeholder="กรอกรหัสผ่านยืนยันสิทธิ์"
                 value={passcode}
                 onChange={(e) => {
                   setPasscode(e.target.value);
@@ -172,15 +175,15 @@ export default function EditPriceModal({ row, onClose, onSave, onRevert }) {
 
         <div className="dialog-actions">
           {row.isEdited && (
-            <button className="utility-button" type="button" onClick={handleRevertClick}>
+            <button className="utility-button" type="button" onClick={handleRevertClick} disabled={isSaving}>
               คืนค่าราคาเดิม
             </button>
           )}
           <button className="utility-button" type="button" onClick={onClose}>
             ยกเลิก
           </button>
-          <button className="search-button" type="submit">
-            บันทึกราคา
+          <button className="search-button" type="submit" disabled={isSaving}>
+            {isSaving ? 'กำลังบันทึก...' : 'บันทึกราคา'}
           </button>
         </div>
       </form>

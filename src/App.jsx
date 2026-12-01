@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { PERCENTAGES, DEFAULT_EDIT_PASSCODE, STORAGE_KEYS } from './constants/index.js';
+import { PERCENTAGES } from './constants/index.js';
 import {
   canonical,
   formatMoney,
   uniqueSorted,
-  refreshRouteMin,
 } from './utils/formatters.js';
 import {
   loadInitialData,
@@ -12,6 +11,9 @@ import {
   saveLocalAddedRoute,
   saveImportedData,
   addOfferToDataset,
+  createOffer,
+  cloneDataset,
+  updateOfferInDataset,
 } from './utils/storage.js';
 import {
   parseWorkbook,
@@ -208,19 +210,16 @@ export default function App() {
       try {
         await updateCostApi(row.offer.id, updatedCost, passcode);
       } catch (err) {
-        showToast(err.message || 'เกิดข้อผิดพลาดในการบันทึกราคาลงฐานข้อมูล');
-        return;
+        return err.message || 'เกิดข้อผิดพลาดในการบันทึกราคาลงฐานข้อมูล';
       }
     } else {
       savePriceOverride(row.offer.id, updatedCost, isEdited);
     }
 
-    row.offer.cost = updatedCost;
-    row.offer.isEdited = isEdited;
-    refreshRouteMin(row.route);
-    setData((prev) => ({ ...prev }));
+    setData((prev) => updateOfferInDataset(prev, row.offer.id, { cost: updatedCost, isEdited }));
     setEditingRow(null);
     showToast(`อัปเดตราคา ${row.company} เป็น ${formatMoney.format(updatedCost)} บาทแล้ว`);
+    return null;
   };
 
   const handleRevertPrice = async (row, passcode = '') => {
@@ -230,46 +229,47 @@ export default function App() {
       try {
         await revertCostApi(row.offer.id, passcode);
       } catch (err) {
-        showToast(err.message || 'เกิดข้อผิดพลาดในการคืนค่าราคาเดิม');
-        return;
+        return err.message || 'เกิดข้อผิดพลาดในการคืนค่าราคาเดิม';
       }
     } else {
       savePriceOverride(row.offer.id, original, false);
     }
 
-    row.offer.cost = original;
-    row.offer.isEdited = false;
-    refreshRouteMin(row.route);
-    setData((prev) => ({ ...prev }));
+    setData((prev) => updateOfferInDataset(prev, row.offer.id, { cost: original, isEdited: false }));
     setEditingRow(null);
     showToast(`คืนค่าราคาเดิม ${formatMoney.format(original)} บาท เรียบร้อยแล้ว`);
+    return null;
   };
 
-  const handleAddNewData = async (newEntry) => {
-    let savedId = null;
+  const handleAddNewData = async (newEntry, passcode = '') => {
+    let offerId = null;
 
     if (isUsingPostgres) {
       // ถ้าบันทึกลงฐานข้อมูลไม่สำเร็จ ต้องไม่แสดงว่าสำเร็จ (ไม่เช่นนั้นข้อมูลจะหายหลังรีเฟรช)
       try {
-        const passcode =
-          localStorage.getItem(STORAGE_KEYS.EDIT_PASSCODE) || DEFAULT_EDIT_PASSCODE;
         const saved = await createCostApi(newEntry, passcode);
-        savedId = saved?.item?.id;
+        offerId = saved?.item?.id ?? null;
       } catch (err) {
-        showToast(err.message || 'บันทึกข้อมูลลงฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
-        return;
+        return err.message || 'บันทึกข้อมูลลงฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
       }
     }
-
-    const newOffer = addOfferToDataset(data, newEntry, savedId);
-
-    if (!isUsingPostgres) {
-      saveLocalAddedRoute(newEntry, newOffer);
+    if (offerId == null) {
+      offerId = `added-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     }
 
-    setData((prev) => ({ ...prev }));
+    if (!isUsingPostgres) {
+      saveLocalAddedRoute(newEntry, createOffer(newEntry, offerId));
+    }
+
+    // อัปเดตจาก state ล่าสุด (prev) และสร้าง array ใหม่ เพื่อให้ตารางคำนวณใหม่ทันที
+    setData((prev) => {
+      const next = cloneDataset(prev);
+      addOfferToDataset(next, newEntry, offerId);
+      return next;
+    });
     setIsAddModalOpen(false);
     showToast(`บันทึกข้อมูล ${newEntry.from} → ${newEntry.to} เรียบร้อยแล้ว`);
+    return null;
   };
 
   const handleCopyClipboard = async () => {

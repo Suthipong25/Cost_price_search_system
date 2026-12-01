@@ -28,10 +28,9 @@ function writeStorageJson(key, value) {
 /**
  * เพิ่มข้อเสนอ (Offer) หรือเส้นทางใหม่เข้าไปในโครงสร้าง routes พร้อมอัปเดต master filter lists
  */
-export function addOfferToDataset(dataset, entry, offerId) {
-  const { from, to, vehicleType, company, cost, receive, toProvince, toCity, toLocation, send } = entry;
-
-  const newOffer = {
+export function createOffer(entry, offerId) {
+  const { company, cost, receive, toProvince, toCity, toLocation, send } = entry;
+  return {
     id: offerId || `added-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     company,
     cost,
@@ -44,6 +43,43 @@ export function addOfferToDataset(dataset, entry, offerId) {
     toLocation: toLocation || '',
     send: send || '',
   };
+}
+
+/**
+ * คัดลอกโครงสร้าง dataset (routes/offers/lists) แบบตื้นพอให้แก้ไขได้โดยไม่กระทบ state เดิม
+ * จำเป็นเพื่อให้ React/useMemo เห็นว่าข้อมูลเปลี่ยน และตารางแสดงค่าล่าสุดทันที
+ */
+export function cloneDataset(dataset) {
+  return {
+    ...dataset,
+    routes: dataset.routes.map((route) => ({ ...route, offers: [...route.offers] })),
+    fromValues: [...dataset.fromValues],
+    vehicleTypes: [...dataset.vehicleTypes],
+  };
+}
+
+/**
+ * คืน dataset ใหม่ที่อัปเดตข้อเสนอ (offer) ตาม id พร้อมคำนวณราคาต่ำสุดของเส้นทางใหม่
+ */
+export function updateOfferInDataset(dataset, offerId, changes) {
+  return {
+    ...dataset,
+    routes: dataset.routes.map((route) => {
+      if (!route.offers.some((o) => o.id === offerId)) return route;
+      const next = {
+        ...route,
+        offers: route.offers.map((o) => (o.id === offerId ? { ...o, ...changes } : o)),
+      };
+      refreshRouteMin(next);
+      return next;
+    }),
+  };
+}
+
+export function addOfferToDataset(dataset, entry, offerId) {
+  const { from, to, vehicleType, company, cost } = entry;
+
+  const newOffer = createOffer(entry, offerId);
 
   const existingRoute = dataset.routes.find(
     (item) =>
