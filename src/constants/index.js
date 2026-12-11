@@ -1,4 +1,7 @@
-export const PERCENTAGES = [0.1, 0.12, 0.15, 0.18, 0.21, 0.24, 0.27, 0.3];
+export const PERCENTAGES = [0.1, 0.12, 0.15, 0.17, 0.2, 0.23, 0.26, 0.29];
+
+// เรตมาตรฐาน (Std) ที่ไฮไลต์ในตาราง
+export const STD_PERCENTAGE = 0.17;
 
 export const SHAREPOINT_URL =
   'https://perkinthailand-my.sharepoint.com/:x:/g/personal/it_perkin-logistics_com/IQBm3F50UhwgS73h8SShEK1ZAVjXtaMkeUxt7wuNrdq-Sxo?e=nPMwEV';

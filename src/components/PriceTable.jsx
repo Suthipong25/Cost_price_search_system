@@ -1,8 +1,9 @@
 import React from 'react';
 import { formatMoney } from '../utils/formatters.js';
+import { STD_PERCENTAGE } from '../constants/index.js';
 
 /**
- * PriceTable Component - ตารางแสดงราคาต้นทุนและตารางอัตรากำไรเชิงพาณิชย์ (+10% ถึง +30%)
+ * PriceTable Component - ตารางแสดงราคาต้นทุนและตารางอัตรากำไรเชิงพาณิชย์ (+10% ถึง +29%)
  */
 export default function PriceTable({
   displayRows,
@@ -39,7 +40,7 @@ export default function PriceTable({
 
             {/* คอลัมน์ราคาขายเชิงพาณิชย์ตามมาร์จิ้นต่างๆ */}
             {percentages.map((p) => {
-              const isStd = p === 0.18;
+              const isStd = p === STD_PERCENTAGE;
               return (
                 <th
                   key={p}
@@ -139,7 +140,7 @@ export default function PriceTable({
                 {/* ราคาบวกกำไรตามเปอร์เซ็นต์มาร์จิ้นต่างๆ */}
                 {percentages.map((p, pIdx) => {
                   const price = Math.round(row.cost * (1 + p));
-                  const isStd = p === 0.18;
+                  const isStd = p === STD_PERCENTAGE;
                   const isLast = pIdx === percentages.length - 1;
                   const cellClass = [
                     'margin-cell',

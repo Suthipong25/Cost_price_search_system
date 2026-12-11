@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import * as XLSX from 'xlsx';
+import { parseWorkbook } from '../src/utils/excel.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,9 +16,11 @@ function findExcelFile() {
   for (const dir of searchDirs) {
     if (fs.existsSync(dir)) {
       const files = fs.readdirSync(dir);
-      const matched = files.find(
-        (f) => f.endsWith('.xlsx') && !f.startsWith('~$') && f.includes('ราคาต้นทุนรถ')
-      );
+      // เลือกไฟล์ล่าสุด (ชื่อไฟล์ขึ้นต้นด้วยวันที่ YYYY.MM.DD)
+      const matched = files
+        .filter((f) => f.endsWith('.xlsx') && !f.startsWith('~$') && f.includes('ราคาต้นทุนรถ'))
+        .sort()
+        .pop();
       if (matched) {
         return path.join(dir, matched);
       }
@@ -36,96 +38,10 @@ function updateDataFromExcel(excelPath) {
 
   console.log(`กำลังอ่านไฟล์ Excel: ${fullPath}...`);
   const buf = fs.readFileSync(fullPath);
-  const wb = XLSX.read(buf, { type: 'buffer' });
-  const sheetName =
-    wb.SheetNames.find((n) => n.includes('ราคาต้นทุนรถ (by lo)')) || wb.SheetNames[0];
-  const sheet = wb.Sheets[sheetName];
-  if (!sheet) {
-    console.error(`❌ ไม่พบชีตราคาต้นทุนในไฟล์`);
-    process.exit(1);
-  }
-
-  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-  const headerRow = rows[1];
-
-  const vehicleCols = [];
-  for (let c = 10; c <= 27; c++) {
-    const name = (headerRow[c] || '').toString().replace(/\s+/g, ' ').trim();
-    if (name) vehicleCols.push({ index: c, type: name });
-  }
-
-  const routesMap = new Map();
-  const fromValuesSet = new Set();
-  const vehicleTypesOrdered = [];
-  vehicleCols.forEach(({ type }) => {
-    if (!vehicleTypesOrdered.includes(type)) vehicleTypesOrdered.push(type);
-  });
-
-  for (let i = 2; i < rows.length; i++) {
-    const r = rows[i];
-    if (!r) continue;
-    const from = (r[1] || '').toString().trim();
-    if (!from) continue;
-    fromValuesSet.add(from);
-
-    const receive = (r[2] || '').toString().trim();
-    const toProvince = (r[3] || '').toString().trim();
-    const toCity = (r[4] || '').toString().trim();
-    const toLocation = (r[5] || '').toString().trim();
-    const send = (r[6] || '').toString().trim();
-    const company = (r[7] || '').toString().trim();
-    const to = (toLocation || toCity || send || toProvince || '').replace(/\s+/g, ' ').trim();
-    if (!to) continue;
-
-    vehicleCols.forEach(({ index, type }) => {
-      const cellVal = r[index];
-      const cost = typeof cellVal === 'number' ? cellVal : parseFloat(cellVal);
-      if (Number.isFinite(cost) && cost > 0) {
-        const key = from.toUpperCase() + '|||' + to.toUpperCase() + '|||' + type.toUpperCase();
-        if (!routesMap.has(key)) {
-          routesMap.set(key, {
-            from,
-            to,
-            vehicleType: type,
-            minCost: cost,
-            minCompany: company,
-            offers: [],
-          });
-        }
-        const route = routesMap.get(key);
-        route.offers.push({
-          company,
-          cost,
-          sourceRow: i + 1,
-          receive,
-          toProvince,
-          toCity,
-          toLocation,
-          send,
-        });
-        if (cost < route.minCost) {
-          route.minCost = cost;
-          route.minCompany = company;
-        }
-      }
-    });
-  }
-
-  const routes = Array.from(routesMap.values());
-  const fromValues = Array.from(fromValuesSet);
-
-  const resultData = {
-    sourceMeta: {
-      workbook: path.basename(excelPath),
-      sheet: sheetName,
-      sourceRows: rows.length,
-      routeRecords: routes.length,
-      generatedAt: new Date().toISOString(),
-    },
-    vehicleTypes: vehicleTypesOrdered,
-    fromValues,
-    routes,
-  };
+  const resultData = parseWorkbook(buf, path.basename(fullPath));
+  const routes = resultData.routes;
+  const fromValues = resultData.fromValues;
+  const vehicleTypesOrdered = resultData.vehicleTypes;
 
   const srcDataJsPath = path.resolve(rootDir, 'src', 'data.js');
   const srcOutputJs = `const VEHICLE_COST_DATA = ${JSON.stringify(resultData, null, 2)};\nexport default VEHICLE_COST_DATA;\nexport { VEHICLE_COST_DATA };\n`;

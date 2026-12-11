@@ -36,6 +36,18 @@ export function parseWorkbook(buffer, fileName) {
   if (!sheet) throw new Error('ไม่พบชีตข้อมูลราคาต้นทุนในไฟล์นี้');
 
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+
+  // รูปแบบแถวยาว (Long format): 1 แถว = 1 ประเภทรถ มีคอลัมน์ "ประเภทรถ" และ "ราคาต้นทุน"
+  const longHeaderIdx = rows.findIndex(
+    (r) =>
+      Array.isArray(r) &&
+      r.some((c) => String(c ?? '').trim() === 'ประเภทรถ') &&
+      r.some((c) => String(c ?? '').trim() === 'ราคาต้นทุน')
+  );
+  if (longHeaderIdx !== -1 && longHeaderIdx < 5) {
+    return parseLongFormat(rows, longHeaderIdx, sheetName, fileName);
+  }
+
   const headerRow = rows[1] || [];
 
   // อ่านหัวคอลัมน์ประเภทรถ (Column 10 - 27)
@@ -124,8 +136,98 @@ export function parseWorkbook(buffer, fileName) {
 }
 
 /**
+ * 1b. อ่านไฟล์รูปแบบแถวยาว (ไฟล์ที่ส่งออกจากระบบ / ไฟล์อัปเดตล่าสุด)
+ * หัวคอลัมน์: FROM | รับ | To province | To City | To location | ส่ง | ประเภทรถ | บริษัท | ราคาต้นทุน | %...
+ */
+const VEHICLE_ORDER = [
+  'ปิ๊กอัฟ', '6 ล้อ', '10ล้อ', '6ล้อเปลือย', '6ล้อเฮียบ', '6ล้อลิฟท้าย', '10 ล้อพื้นเรียบ',
+  'หัวลากตู้สั้น 20', 'หัวลากตู้ยาว 40', 'หัวลากตู้ยาว 3 เพลา', 'รถโรเบส 20FR (No Low-Bed)', 'NO-PINK',
+  'ปิ๊กอัฟตู้เย็น', '6ล้อตู้เย็น', '10ล้อตู้เย็น', 'หัวลากตู้สั้น(ตู้เย็น) 20', 'หัวลากตู้ยาว(ตู้เย็น) 40',
+];
+
+function parseLongFormat(rows, headerIdx, sheetName, fileName) {
+  const header = rows[headerIdx].map((c) => String(c ?? '').trim().toLowerCase());
+  const col = (name, fallback) => {
+    const i = header.indexOf(name.toLowerCase());
+    return i === -1 ? fallback : i;
+  };
+  const C = {
+    from: col('FROM', 0),
+    receive: col('รับ', 1),
+    toProvince: col('To province', 2),
+    toCity: col('To City', 3),
+    toLocation: col('To location', 4),
+    send: col('ส่ง', 5),
+    vehicle: col('ประเภทรถ', 6),
+    company: col('บริษัท', 7),
+    cost: col('ราคาต้นทุน', 8),
+  };
+  const str = (r, k) => (r[C[k]] ?? '').toString().trim();
+
+  const routesMap = new Map();
+  const fromValuesSet = new Set();
+  const vehicleTypesOrdered = [];
+
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r) continue;
+    const from = str(r, 'from');
+    const type = str(r, 'vehicle').replace(/\s+/g, ' ');
+    if (!from || !type) continue;
+    const receive = str(r, 'receive');
+    const toProvince = str(r, 'toProvince');
+    const toCity = str(r, 'toCity');
+    const toLocation = str(r, 'toLocation');
+    const send = str(r, 'send');
+    const company = str(r, 'company');
+    const to = (toLocation || toCity || send || toProvince).replace(/\s+/g, ' ').trim();
+    if (!to) continue;
+    const cellVal = r[C.cost];
+    const cost = typeof cellVal === 'number' ? cellVal : parseFloat(cellVal);
+    if (!Number.isFinite(cost) || cost <= 0) continue;
+
+    fromValuesSet.add(from);
+    if (!vehicleTypesOrdered.includes(type)) vehicleTypesOrdered.push(type);
+
+    const key = from.toUpperCase() + '|||' + to.toUpperCase() + '|||' + type.toUpperCase();
+    if (!routesMap.has(key)) {
+      routesMap.set(key, { from, to, vehicleType: type, minCost: cost, minCompany: company, offers: [] });
+    }
+    const route = routesMap.get(key);
+    route.offers.push({ company, cost, sourceRow: i + 1, receive, toProvince, toCity, toLocation, send });
+    if (cost < route.minCost) {
+      route.minCost = cost;
+      route.minCompany = company;
+    }
+  }
+
+  // คงลำดับประเภทรถเดิมใน dropdown (ประเภทใหม่ต่อท้าย)
+  const rank = (t) => {
+    const i = VEHICLE_ORDER.indexOf(t);
+    return i === -1 ? VEHICLE_ORDER.length : i;
+  };
+  vehicleTypesOrdered.sort((x, y) => rank(x) - rank(y));
+
+  const routes = Array.from(routesMap.values());
+  return {
+    sourceMeta: {
+      workbook: fileName || 'ราคาต้นทุนรถ.xlsx',
+      sheet: sheetName,
+      sourceRows: rows.length,
+      routeRecords: routes.length,
+      generatedAt: new Date().toISOString(),
+    },
+    vehicleTypes: vehicleTypesOrdered,
+    fromValues: Array.from(fromValuesSet),
+    routes,
+  };
+}
+
+const pctLabel = (p) => `${Math.round(p * 100)}%`;
+
+/**
  * 2. ส่งออกข้อมูลทั้งหมดเป็นไฟล์สเปรดชีต Excel (.xlsx)
- * - สร้าง Header พร้อมคอลัมน์คำนวณอัตรากำไรขาย (+10% ถึง +30%)
+ * - สร้าง Header พร้อมคอลัมน์คำนวณอัตรากำไรขาย (ตาม PERCENTAGES)
  * - ปัดเศษจำนวนเต็มบาทด้วย Math.round(cost * (1 + p))
  * - บันทึกและดาวน์โหลดไฟล์ลงเครื่องผู้ใช้ทันที
  */
@@ -141,14 +243,7 @@ export function exportRoutesToExcel(routes, percentages) {
       'ประเภทรถ',
       'บริษัท',
       'ราคาต้นทุน',
-      '10%',
-      '12%',
-      '15%',
-      '18%',
-      '21%',
-      '24%',
-      '27%',
-      '30%',
+      ...percentages.map(pctLabel),
     ],
   ];
 
@@ -196,14 +291,7 @@ export function formatTableForClipboard(displayRows, percentages) {
     'ประเภทรถ',
     'บริษัท',
     'ราคาต้นทุน',
-    '10%',
-    '12%',
-    '15%',
-    '18%',
-    '21%',
-    '24%',
-    '27%',
-    '30%',
+    ...percentages.map(pctLabel),
   ];
   const lines = [headers.join('\t')];
   displayRows.forEach((r) => {
