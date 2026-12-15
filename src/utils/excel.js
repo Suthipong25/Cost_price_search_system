@@ -26,6 +26,27 @@ import * as XLSX from 'xlsx';
  * - จัดกลุ่มเส้นทางด้วย Key: `FROM|||TO|||VEHICLE_TYPE`
  * - คืนค่าอ็อบเจกต์ที่มี metadata, vehicleTypes, fromValues, และ routes
  */
+function upsertRouteOffer(routesMap, { from, to, vehicleType }, offer) {
+  const key = `${from.toUpperCase()}|||${to.toUpperCase()}|||${vehicleType.toUpperCase()}`;
+  let route = routesMap.get(key);
+  if (!route) {
+    route = {
+      from,
+      to,
+      vehicleType,
+      minCost: offer.cost,
+      minCompany: offer.company,
+      offers: [],
+    };
+    routesMap.set(key, route);
+  }
+  route.offers.push(offer);
+  if (offer.cost < route.minCost) {
+    route.minCost = offer.cost;
+    route.minCompany = offer.company;
+  }
+}
+
 export function parseWorkbook(buffer, fileName) {
   const wb = XLSX.read(buffer, { type: 'array' });
   const sheetName =
@@ -86,34 +107,11 @@ export function parseWorkbook(buffer, fileName) {
       const cellVal = r[index];
       const cost = typeof cellVal === 'number' ? cellVal : parseFloat(cellVal);
       if (Number.isFinite(cost) && cost > 0) {
-        // จัดกลุ่มด้วย Composite Key เพื่อรองรับหลายบริษัทในเส้นทางเดียวกัน
-        const key = from.toUpperCase() + '|||' + to.toUpperCase() + '|||' + type.toUpperCase();
-        if (!routesMap.has(key)) {
-          routesMap.set(key, {
-            from,
-            to,
-            vehicleType: type,
-            minCost: cost,
-            minCompany: company,
-            offers: [],
-          });
-        }
-        const route = routesMap.get(key);
-        route.offers.push({
-          company,
-          cost,
-          sourceRow: i + 1,
-          receive,
-          toProvince,
-          toCity,
-          toLocation,
-          send,
-        });
-        // ตรวจสอบราคาต่ำสุดของเส้นทาง
-        if (cost < route.minCost) {
-          route.minCost = cost;
-          route.minCompany = company;
-        }
+        upsertRouteOffer(
+          routesMap,
+          { from, to, vehicleType: type },
+          { company, cost, sourceRow: i + 1, receive, toProvince, toCity, toLocation, send }
+        );
       }
     });
   }
@@ -189,16 +187,11 @@ function parseLongFormat(rows, headerIdx, sheetName, fileName) {
     fromValuesSet.add(from);
     if (!vehicleTypesOrdered.includes(type)) vehicleTypesOrdered.push(type);
 
-    const key = from.toUpperCase() + '|||' + to.toUpperCase() + '|||' + type.toUpperCase();
-    if (!routesMap.has(key)) {
-      routesMap.set(key, { from, to, vehicleType: type, minCost: cost, minCompany: company, offers: [] });
-    }
-    const route = routesMap.get(key);
-    route.offers.push({ company, cost, sourceRow: i + 1, receive, toProvince, toCity, toLocation, send });
-    if (cost < route.minCost) {
-      route.minCost = cost;
-      route.minCompany = company;
-    }
+    upsertRouteOffer(
+      routesMap,
+      { from, to, vehicleType: type },
+      { company, cost, sourceRow: i + 1, receive, toProvince, toCity, toLocation, send }
+    );
   }
 
   // คงลำดับประเภทรถเดิมใน dropdown (ประเภทใหม่ต่อท้าย)
@@ -271,45 +264,4 @@ export function exportRoutesToExcel(routes, percentages) {
   const exportName = `ราคาต้นทุนรถ_อัปเดตล่าสุด_${new Date().toISOString().slice(0, 10)}.xlsx`;
   XLSX.writeFile(wb, exportName);
   return exportName;
-}
-
-/**
- * 3. จัดฟอร์แมตข้อมูลสำหรับคัดลอกลง Clipboard (Tab-Separated Values / TSV)
- * ความสามารถ:
- * - นำข้อมูลผลลัพธ์ที่กำลังกรองและแสดงอยู่ในหน้าจอ แปลงเป็นข้อความคั่นด้วยแท็บ (\t)
- * - ผู้ใช้สามารถกดปุ่ม "คัดลอกตาราง" แล้วเปิด Microsoft Excel / Google Sheets
- * - กดปุ่ม Ctrl + V เพื่อวางข้อมูลลงตารางได้ทันทีโดยเส้นตารางและคอลัมน์ไม่แตก
- */
-export function formatTableForClipboard(displayRows, percentages) {
-  const headers = [
-    'FROM',
-    'รับ',
-    'To province',
-    'To City',
-    'To location',
-    'ส่ง',
-    'ประเภทรถ',
-    'บริษัท',
-    'ราคาต้นทุน',
-    ...percentages.map(pctLabel),
-  ];
-  const lines = [headers.join('\t')];
-  displayRows.forEach((r) => {
-    const prices = percentages.map((p) => Math.round(r.cost * (1 + p)));
-    lines.push(
-      [
-        r.from,
-        r.receive || '',
-        r.toProvince || '',
-        r.toCity || '',
-        r.toLocation || '',
-        r.send || '',
-        r.vehicleType,
-        r.company,
-        r.cost,
-        ...prices,
-      ].join('\t')
-    );
-  });
-  return lines.join('\n');
 }

@@ -90,3 +90,41 @@ export const refreshRouteMin = (route) => {
   route.minCost = minOffer.cost;
   route.minCompany = minOffer.company;
 };
+
+/**
+ * 8. จัดฟอร์แมตข้อมูลสำหรับคัดลอกลง Clipboard (Tab-Separated Values / TSV)
+ * แยกออกจาก excel.js เพื่อไม่ให้ดึงไลบรารี xlsx (415 KB) เข้า bundle หลัก
+ */
+export function formatTableForClipboard(displayRows, percentages) {
+  const headers = [
+    'FROM',
+    'รับ',
+    'To province',
+    'To City',
+    'To location',
+    'ส่ง',
+    'ประเภทรถ',
+    'บริษัท',
+    'ราคาต้นทุน',
+    ...percentages.map((p) => `${Math.round(p * 100)}%`),
+  ];
+  const lines = [headers.join('\t')];
+  displayRows.forEach((r) => {
+    const prices = percentages.map((p) => Math.round(r.cost * (1 + p)));
+    lines.push(
+      [
+        r.from,
+        r.receive || '',
+        r.toProvince || '',
+        r.toCity || '',
+        r.toLocation || '',
+        r.send || '',
+        r.vehicleType,
+        r.company,
+        r.cost,
+        ...prices,
+      ].join('\t')
+    );
+  });
+  return lines.join('\n');
+}

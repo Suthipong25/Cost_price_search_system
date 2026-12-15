@@ -2,30 +2,10 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { PERCENTAGES } from './constants/index.js';
 import {
   canonical,
-  formatMoney,
   uniqueSorted,
-} from './utils/formatters.js';
-import {
-  loadInitialData,
-  savePriceOverride,
-  saveLocalAddedRoute,
-  saveImportedData,
-  addOfferToDataset,
-  createOffer,
-  cloneDataset,
-  updateOfferInDataset,
-} from './utils/storage.js';
-import {
-  parseWorkbook,
-  exportRoutesToExcel,
   formatTableForClipboard,
-} from './utils/excel.js';
-import {
-  fetchCosts,
-  updateCost as updateCostApi,
-  revertCost as revertCostApi,
-  createCost as createCostApi,
-} from './services/api.js';
+} from './utils/formatters.js';
+import { useCostData } from './hooks/useCostData.js';
 
 import Header from './components/Header.jsx';
 import LookupStrip from './components/LookupStrip.jsx';
@@ -39,10 +19,6 @@ import Toast from './components/Toast.jsx';
  * App Component - คอมโพเนนต์หลักของระบบค้นหาราคาต้นทุนและตารางอัตรากำไรพาณิชย์
  */
 export default function App() {
-  // --- Data State ---
-  const [data, setData] = useState(loadInitialData);
-  const [isUsingPostgres, setIsUsingPostgres] = useState(false);
-
   // --- Search & Filter States ---
   const [selectedFrom, setSelectedFrom] = useState('');
   const [fromQuery, setFromQuery] = useState('');
@@ -63,24 +39,16 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToastMessage(''), 3000);
   };
 
-  /**
-   * โหลดข้อมูลจาก PostgreSQL เมื่อเปิดเว็บ หากเปิดเซิร์ฟเวอร์ไว้
-   */
-  useEffect(() => {
-    async function initDatabase() {
-      try {
-        const dbData = await fetchCosts();
-        if (dbData?.routes?.length) {
-          setData(dbData);
-          setIsUsingPostgres(true);
-          showToast(`🟢 เชื่อมต่อ PostgreSQL สำเร็จ (${dbData.routes.length} เส้นทาง)`);
-        }
-      } catch {
-        setIsUsingPostgres(false);
-      }
-    }
-    initDatabase();
-  }, []);
+  // --- Data Layer (PostgreSQL / localStorage / Excel I/O) ---
+  const {
+    data,
+    isLoading,
+    updatePrice,
+    revertPrice,
+    addEntry,
+    importExcelFile,
+    exportExcel,
+  } = useCostData(showToast);
 
   /**
    * ปิด Dropdown อัตโนมัติเมื่อคลิกนอกพื้นที่
@@ -102,6 +70,16 @@ export default function App() {
   );
 
   const fromOptions = useMemo(() => uniqueSorted(data.fromValues), [data.fromValues]);
+
+  const allToOptions = useMemo(
+    () => uniqueSorted(data.routes.map((r) => r.to)),
+    [data.routes]
+  );
+
+  const allProvinceOptions = useMemo(
+    () => uniqueSorted(data.routes.flatMap((r) => r.offers.map((o) => o.toProvince))),
+    [data.routes]
+  );
 
   const routesForFrom = useMemo(() => {
     if (!selectedFrom) return [];
@@ -191,7 +169,7 @@ export default function App() {
     });
   }, [selectedFrom, matchedRoutes, selectedVehicle, provinceQuery, vehicleOrder]);
 
-  // --- Handlers ---
+  // --- UI Handlers ---
   const handleSelectFrom = (val) => {
     setSelectedFrom(val);
     setFromQuery(val);
@@ -201,75 +179,22 @@ export default function App() {
     setActiveDropdown(null);
   };
 
-  const handleEditPriceSave = async (row, newCost, passcode = '') => {
-    const updatedCost = Math.round(newCost);
-    const isEdited = row.offer.originalCost != null && updatedCost !== row.offer.originalCost;
-
-    // บันทึกลงฐานข้อมูลก่อน แล้วจึงอัปเดตหน้าจอ เพื่อไม่ให้แสดงราคาที่บันทึกไม่สำเร็จ
-    if (isUsingPostgres && typeof row.offer.id === 'number') {
-      try {
-        await updateCostApi(row.offer.id, updatedCost, passcode);
-      } catch (err) {
-        return err.message || 'เกิดข้อผิดพลาดในการบันทึกราคาลงฐานข้อมูล';
-      }
-    } else {
-      savePriceOverride(row.offer.id, updatedCost, isEdited);
-    }
-
-    setData((prev) => updateOfferInDataset(prev, row.offer.id, { cost: updatedCost, isEdited }));
-    setEditingRow(null);
-    showToast(`อัปเดตราคา ${row.company} เป็น ${formatMoney.format(updatedCost)} บาทแล้ว`);
-    return null;
+  const handleEditPriceSave = async (row, newCost, passcode) => {
+    const err = await updatePrice(row, newCost, passcode);
+    if (!err) setEditingRow(null);
+    return err;
   };
 
-  const handleRevertPrice = async (row, passcode = '') => {
-    const original = row.offer.originalCost ?? row.offer.cost;
-
-    if (isUsingPostgres && typeof row.offer.id === 'number') {
-      try {
-        await revertCostApi(row.offer.id, passcode);
-      } catch (err) {
-        return err.message || 'เกิดข้อผิดพลาดในการคืนค่าราคาเดิม';
-      }
-    } else {
-      savePriceOverride(row.offer.id, original, false);
-    }
-
-    setData((prev) => updateOfferInDataset(prev, row.offer.id, { cost: original, isEdited: false }));
-    setEditingRow(null);
-    showToast(`คืนค่าราคาเดิม ${formatMoney.format(original)} บาท เรียบร้อยแล้ว`);
-    return null;
+  const handleRevertPrice = async (row, passcode) => {
+    const err = await revertPrice(row, passcode);
+    if (!err) setEditingRow(null);
+    return err;
   };
 
-  const handleAddNewData = async (newEntry, passcode = '') => {
-    let offerId = null;
-
-    if (isUsingPostgres) {
-      // ถ้าบันทึกลงฐานข้อมูลไม่สำเร็จ ต้องไม่แสดงว่าสำเร็จ (ไม่เช่นนั้นข้อมูลจะหายหลังรีเฟรช)
-      try {
-        const saved = await createCostApi(newEntry, passcode);
-        offerId = saved?.item?.id ?? null;
-      } catch (err) {
-        return err.message || 'บันทึกข้อมูลลงฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
-      }
-    }
-    if (offerId == null) {
-      offerId = `added-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    }
-
-    if (!isUsingPostgres) {
-      saveLocalAddedRoute(newEntry, createOffer(newEntry, offerId));
-    }
-
-    // อัปเดตจาก state ล่าสุด (prev) และสร้าง array ใหม่ เพื่อให้ตารางคำนวณใหม่ทันที
-    setData((prev) => {
-      const next = cloneDataset(prev);
-      addOfferToDataset(next, newEntry, offerId);
-      return next;
-    });
-    setIsAddModalOpen(false);
-    showToast(`บันทึกข้อมูล ${newEntry.from} → ${newEntry.to} เรียบร้อยแล้ว`);
-    return null;
+  const handleAddNewData = async (newEntry, passcode) => {
+    const err = await addEntry(newEntry, passcode);
+    if (!err) setIsAddModalOpen(false);
+    return err;
   };
 
   const handleCopyClipboard = async () => {
@@ -282,42 +207,11 @@ export default function App() {
     }
   };
 
-  const handleImportExcel = (e) => {
+  const handleImportExcel = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const parsed = parseWorkbook(event.target.result, file.name);
-        if (!parsed.routes.length) {
-          showToast('ไม่พบข้อมูลเส้นทางในไฟล์ Excel นี้');
-          return;
-        }
-
-        parsed.routes.forEach((route, rIndex) => {
-          route.offers.forEach((offer, oIndex) => {
-            offer.id = `orig-${rIndex}-${oIndex}`;
-            offer.originalCost = offer.cost;
-            offer.isEdited = false;
-          });
-        });
-
-        saveImportedData(parsed);
-        setData(parsed);
-        showToast(`อัปเดตข้อมูลจาก ${file.name} สำเร็จ (${parsed.routes.length} เส้นทาง)`);
-      } catch (err) {
-        showToast(`เกิดข้อผิดพลาดในการอ่านไฟล์: ${err.message}`);
-      } finally {
-        e.target.value = '';
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  const handleExportExcel = () => {
-    const filename = exportRoutesToExcel(data.routes, PERCENTAGES);
-    showToast(`ส่งออกไฟล์ ${filename} เรียบร้อยแล้ว`);
+    await importExcelFile(file);
+    e.target.value = '';
   };
 
   return (
@@ -350,7 +244,9 @@ export default function App() {
             <div>
               <h2 id="result-heading">ผลการค้นหา</h2>
               <p id="result-summary">
-                {selectedFrom
+                {isLoading
+                  ? 'กำลังโหลดข้อมูลราคาต้นทุน...'
+                  : selectedFrom
                   ? `พบ ${displayRows.length} รายการราคา · ต้นทาง: ${selectedFrom}${
                       toQuery ? ` · ปลายทาง: ${toQuery}` : ''
                     }${provinceQuery ? ` · จังหวัด: ${provinceQuery}` : ''}${
@@ -363,7 +259,7 @@ export default function App() {
             <ResultToolbar
               hasData={displayRows.length > 0}
               onImportExcel={handleImportExcel}
-              onExportExcel={handleExportExcel}
+              onExportExcel={() => exportExcel(PERCENTAGES)}
               onOpenAddModal={() => setIsAddModalOpen(true)}
               onCopyClipboard={handleCopyClipboard}
             />
@@ -380,7 +276,8 @@ export default function App() {
             toQuery={toQuery}
             provinceQuery={provinceQuery}
             selectedVehicle={selectedVehicle}
-            onEditRow={(row) => setEditingRow(row)}
+            isLoading={isLoading}
+            onEditRow={setEditingRow}
           />
         </section>
 
@@ -396,11 +293,9 @@ export default function App() {
         {isAddModalOpen && (
           <AddDataModal
             fromOptions={fromOptions}
-            toOptions={uniqueSorted(data.routes.map((r) => r.to))}
+            toOptions={allToOptions}
             vehicleOptions={data.vehicleTypes}
-            provinceOptions={uniqueSorted(
-              data.routes.flatMap((r) => r.offers.map((o) => o.toProvince))
-            )}
+            provinceOptions={allProvinceOptions}
             initialFrom={selectedFrom}
             initialTo={toQuery}
             initialProvince={provinceQuery}

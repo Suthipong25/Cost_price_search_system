@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { memo } from 'react';
 
-export default function Header() {
+export default memo(function Header() {
   return (
     <header className="masthead">
       <div className="masthead-main">
@@ -44,4 +44,4 @@ export default function Header() {
       </div>
     </header>
   );
-}
+});

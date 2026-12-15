@@ -1,6 +1,12 @@
-import initialVehicleCostData from '../data.js';
 import { STORAGE_KEYS } from '../constants/index.js';
 import { canonical, refreshRouteMin } from './formatters.js';
+
+export const EMPTY_DATASET = {
+  sourceMeta: {},
+  vehicleTypes: [],
+  fromValues: [],
+  routes: [],
+};
 
 /**
  * อ่านและแปลง JSON จาก localStorage อย่างปลอดภัย (ป้องกันแอปรวนเมื่อข้อมูลเสียหาย)
@@ -114,14 +120,27 @@ export function addOfferToDataset(dataset, entry, offerId) {
 }
 
 /**
- * โหลดข้อมูลเริ่มต้นของระบบ (Base Data + Imported Data + Added Routes + Price Overrides)
+ * โหลดข้อมูลสำรอง (Offline Fallback) แบบ Lazy:
+ * - อ่านจาก localStorage (IMPORTED_DATA) ก่อน
+ * - ถ้าไม่มีจึง dynamic import ../data.js (395 KB) เพื่อไม่ให้ถูก bundle เข้าไฟล์หลักตอนโหลดครั้งแรก
+ * - ผสานเส้นทางที่เพิ่มไว้ (ADDED_ROUTES) และราคาที่แก้ไข (PRICE_OVERRIDES)
  */
-export function loadInitialData() {
-  // 1. กำหนด Base Data ตั้งต้น (จาก localStorage หรือไฟล์ data.js)
-  let base = JSON.parse(JSON.stringify(initialVehicleCostData));
+export async function loadFallbackData() {
   const imported = readStorageJson(STORAGE_KEYS.IMPORTED_DATA, null);
+  let base;
   if (imported && Array.isArray(imported.routes) && imported.routes.length) {
     base = imported;
+  } else {
+    const { default: staticData } = await import('../data.js');
+    base = {
+      ...staticData,
+      fromValues: [...staticData.fromValues],
+      vehicleTypes: [...staticData.vehicleTypes],
+      routes: staticData.routes.map((r) => ({
+        ...r,
+        offers: r.offers.map((o) => ({ ...o })),
+      })),
+    };
   }
 
   // ผูก ID เริ่มต้นและ originalCost ให้แต่ละข้อเสนอ

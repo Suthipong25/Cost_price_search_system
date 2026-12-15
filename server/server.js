@@ -191,23 +191,16 @@ app.put('/api/costs/:id', verifyEditPasscode, async (req, res) => {
   }
 
   try {
-    // ดึงราคาต้นฉบับเพื่อนำมาเปรียบเทียบว่ามีการเปลี่ยนแปลงจากเดิมหรือไม่
-    const checkRes = await pool.query('SELECT original_cost FROM vehicle_costs WHERE id = $1', [id]);
-    if (checkRes.rows.length === 0) {
-      return res.status(404).json({ error: 'ไม่พบรายการที่ต้องการแก้ไข' });
-    }
-
-    const originalCost = parseFloat(checkRes.rows[0].original_cost);
-    // เทียบค่าตรง ๆ ให้ตรงกับ Frontend (Frontend ปัดเป็นจำนวนเต็มก่อนส่ง)
-    const isEdited = numCost !== originalCost;
-
     const updateRes = await pool.query(
       `UPDATE vehicle_costs 
-       SET cost = $1, is_edited = $2, updated_at = NOW() 
-       WHERE id = $3 
+       SET cost = $1, is_edited = ($1::numeric IS DISTINCT FROM original_cost), updated_at = NOW() 
+       WHERE id = $2 
        RETURNING *`,
-      [numCost, isEdited, id]
+      [numCost, id]
     );
+    if (updateRes.rows.length === 0) {
+      return res.status(404).json({ error: 'ไม่พบรายการที่ต้องการแก้ไข' });
+    }
 
     res.json({
       success: true,
